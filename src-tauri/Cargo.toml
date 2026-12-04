@@ -60,3 +60,7 @@ windows-sys = "0.61"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[patch.crates-io]
+# Keep the upstream VariantStrIter fix on the GTK 3 dependency line.
+glib = { path = "vendor/glib" }
