@@ -1,4 +1,4 @@
-use chrono::{Datelike, Local, Timelike, Weekday};
+use jiff::{ZonedDateTime, civil::Weekday};
 use serde_json::Value as SettingsValue;
 
 use crate::{
@@ -113,7 +113,9 @@ pub fn widget(kind: ActionKind, data: &WidgetData, settings: &SettingsValue) -> 
 		(ActionKind::Stock, WidgetData::Stock(data)) => stock(data),
 		(ActionKind::AirQuality, WidgetData::AirQuality(data)) => air_quality(data),
 		(ActionKind::Weather, WidgetData::Weather(data)) => weather(data),
-		(ActionKind::WorkHours, WidgetData::WorkHours) => work_hours(settings),
+		(ActionKind::WorkHours, WidgetData::WorkHours) => {
+			work_hours(settings, &ZonedDateTime::now())
+		}
 		_ => error("invalid response"),
 	}
 }
@@ -266,12 +268,11 @@ fn weather(data: &WeatherData) -> String {
 	shell(accent, &content)
 }
 
-fn work_hours(settings: &SettingsValue) -> String {
+fn work_hours(settings: &SettingsValue, now: &ZonedDateTime) -> String {
 	let start = setting_i64(settings, "startH", 9).clamp(0, 23) as u32;
 	let end = setting_i64(settings, "endH", 18).clamp(0, 23) as u32;
-	let now = Local::now();
-	let weekday = !matches!(now.weekday(), Weekday::Sat | Weekday::Sun);
-	let minutes = now.hour() * 60 + now.minute();
+	let weekday = !matches!(now.weekday(), Weekday::Saturday | Weekday::Sunday);
+	let minutes = now.hour() as u32 * 60 + now.minute() as u32;
 	let working = weekday && start < end && minutes >= start * 60 && minutes < end * 60;
 	let accent = if working { "#ff9b57" } else { MUTED };
 	let progress = if start < end {
@@ -280,14 +281,14 @@ fn work_hours(settings: &SettingsValue) -> String {
 		0.0
 	};
 	let width = 112.0 * progress;
-	let day = now.format("%a").to_string().to_uppercase();
+	let day = now.strftime("%a").to_string().to_uppercase();
 	let content = format!(
 		r##"{}{}{}{}
 <rect x="16" y="109" width="112" height="8" fill="#252c37"/>
 <rect x="16" y="109" width="{width:.1}" height="8" fill="{accent}"/>
 {}"##,
 		text_path(if working { "WORK" } else { "REST" }, 72.0, 33, 12, accent),
-		text_path(&now.format("%H:%M").to_string(), 72.0, 80, 34, WHITE),
+		text_path(&now.strftime("%H:%M").to_string(), 72.0, 80, 34, WHITE),
 		text_path(&day, 72.0, 100, 10, MUTED),
 		text_path(&format!("{start:02}:00"), 29.0, 130, 7, "#586576"),
 		text_path(&format!("{end:02}:00"), 115.0, 130, 7, "#586576"),
@@ -331,6 +332,38 @@ mod tests {
 		assert_eq!(number_2(-12_345.678), "-12,345.68");
 		assert_eq!(signed_number_2(9_876.5), "+9,876.50");
 		assert_eq!(number_2(-0.001), "0.00");
+	}
+
+	#[test]
+	fn work_clock_uses_local_time_weekdays_and_shift_boundaries() {
+		let settings = json!({"startH": 9, "endH": 18});
+		for (instant, time, day, status, color, progress) in [
+			("2026-12-04T01:59Z", "08:59", "FRI", "REST", MUTED, "0.0"),
+			(
+				"2026-12-04T02:00Z",
+				"09:00",
+				"FRI",
+				"WORK",
+				"#ff9b57",
+				"0.0",
+			),
+			("2026-12-04T11:00Z", "18:00", "FRI", "REST", MUTED, "112.0"),
+			("2026-12-05T06:30Z", "13:30", "SAT", "REST", MUTED, "56.0"),
+		] {
+			let instant: jiff::Timestamp = instant.parse().unwrap();
+			let local = instant.in_tz("Asia/Bangkok").unwrap();
+			let image = work_hours(&settings, &local);
+			for path in [
+				text_path(status, 72.0, 33, 12, color),
+				text_path(time, 72.0, 80, 34, WHITE),
+				text_path(day, 72.0, 100, 10, MUTED),
+				format!(r#"<rect x="16" y="109" width="{progress}" height="8" fill="{color}"/>"#),
+			] {
+				assert!(
+					image.contains(data_uri(&path).strip_prefix("data:image/svg+xml,").unwrap())
+				);
+			}
+		}
 	}
 
 	#[test]
