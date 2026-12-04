@@ -15,10 +15,10 @@
 	import ReleaseAssetChooser from "./ReleaseAssetChooser.svelte";
 	import Tooltip from "./Tooltip.svelte";
 
-	import { getFetch, isInstallableAsset, matchesQuery, releasesEndpoint, sortInstalledPlugins, type GitHubPlugin, type ReleaseAsset } from "$lib/plugins";
-	import { getWebserverUrl } from "$lib/ports";
-	import { localisations, settings } from "$lib/settings";
-	import { actionList, deviceSelector } from "$lib/singletons";
+	import { getFetch, isInstallableAsset, matchesQuery, releasesEndpoint, sortInstalledPlugins, type GitHubPlugin, type ReleaseAsset } from "#lib/plugins.ts";
+	import { getWebserverUrl } from "#lib/ports.ts";
+	import { localisations, settings } from "#lib/settings.ts";
+	import { actionList, deviceSelector } from "#lib/singletons.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onOpenUrl } from "@tauri-apps/plugin-deep-link";

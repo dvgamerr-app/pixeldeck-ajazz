@@ -1,17 +1,17 @@
 <script lang="ts">
-	import type { ActionInstance } from "$lib/ActionInstance";
-	import type { ActionState } from "$lib/ActionState";
-	import { contextsEqual, type Context } from "$lib/Context";
+	import type { ActionInstance } from "#lib/ActionInstance.ts";
+	import type { ActionState } from "#lib/ActionState.ts";
+	import { contextsEqual, type Context } from "#lib/Context.ts";
 
 	import InstanceEditor from "./InstanceEditor.svelte";
 	import KeyContextMenu from "./KeyContextMenu.svelte";
 	import LoadingSquares from "./LoadingSquares.svelte";
 
-	import { isGifImageSource } from "$lib/imageFormat";
-	import { queueDeviceFrame } from "$lib/deviceFrames";
-	import { pausedProfileRenderingDevices } from "$lib/profileRendering";
-	import { copiedContext, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
-	import { CanvasLock, getImage, renderImage } from "$lib/rendererHelper";
+	import { isGifImageSource } from "#lib/imageFormat.ts";
+	import { queueDeviceFrame } from "#lib/deviceFrames.ts";
+	import { pausedProfileRenderingDevices } from "#lib/profileRendering.ts";
+	import { copiedContext, inspectedInstance, inspectedParentAction, openContextMenu } from "#lib/propertyInspector.ts";
+	import { CanvasLock, getImage, renderImage } from "#lib/rendererHelper.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen, type UnlistenFn } from "@tauri-apps/api/event";

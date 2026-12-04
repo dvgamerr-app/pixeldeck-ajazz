@@ -1,13 +1,13 @@
 <script lang="ts">
-	import type { Action } from "$lib/Action";
+	import type { Action } from "#lib/Action.ts";
 
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
 
-	import { getWebserverUrl } from "$lib/ports";
-	import { openContextMenu } from "$lib/propertyInspector";
-	import { localisations } from "$lib/settings";
-	import { PRODUCT_NAME } from "$lib/singletons";
-	import { completeStartupTask, showStartupTask } from "$lib/startup";
+	import { getWebserverUrl } from "#lib/ports.ts";
+	import { openContextMenu } from "#lib/propertyInspector.ts";
+	import { localisations } from "#lib/settings.ts";
+	import { PRODUCT_NAME } from "#lib/singletons.ts";
+	import { completeStartupTask, showStartupTask } from "#lib/startup.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 

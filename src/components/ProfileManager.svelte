@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { DeviceInfo } from "#lib/DeviceInfo.ts";
+	import type { Profile } from "#lib/Profile.ts";
 
 	import Browsers from "phosphor-svelte/lib/Browsers";
 	import Check from "phosphor-svelte/lib/Check";
@@ -15,9 +15,9 @@
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 	import { onMount } from "svelte";
-	import { cleanApplicationProfiles, type ApplicationProfiles } from "$lib/applicationProfiles";
-	import { addToFolders, makeFolders, type ProfileFolders } from "$lib/profileFolders";
-	import { copiedContext, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
+	import { cleanApplicationProfiles, type ApplicationProfiles } from "#lib/applicationProfiles.ts";
+	import { addToFolders, makeFolders, type ProfileFolders } from "#lib/profileFolders.ts";
+	import { copiedContext, inspectedInstance, inspectedParentAction, openContextMenu } from "#lib/propertyInspector.ts";
 
 	let folders: ProfileFolders = {};
 	let value: string;

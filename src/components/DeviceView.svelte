@@ -1,13 +1,13 @@
 <script lang="ts">
-	import type { ActionInstance } from "$lib/ActionInstance";
-	import type { Context } from "$lib/Context";
-	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { ActionInstance } from "#lib/ActionInstance.ts";
+	import type { Context } from "#lib/Context.ts";
+	import type { DeviceInfo } from "#lib/DeviceInfo.ts";
+	import type { Profile } from "#lib/Profile.ts";
 
 	import Key from "./Key.svelte";
 
-	import { inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
-	import { beginInitialDeviceRender, cancelDeviceFrames } from "$lib/deviceFrames";
+	import { inspectedInstance, inspectedParentAction, openContextMenu } from "#lib/propertyInspector.ts";
+	import { beginInitialDeviceRender, cancelDeviceFrames } from "#lib/deviceFrames.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onDestroy, onMount } from "svelte";

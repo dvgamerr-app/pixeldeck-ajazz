@@ -48,7 +48,7 @@ urlencoding = "2.1"
 base64 = "0.23"
 roxmltree = "0.21"
 reqwest = { version = "0.13", features = ["json"] }
-zip = { version = "8.6", default-features = false, features = ["deflate", "zstd"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "zstd"] }
 active-win-pos-rs = "0.11"
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 semver = "1.0"

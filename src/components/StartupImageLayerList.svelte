@@ -5,7 +5,7 @@
 	import Plus from "phosphor-svelte/lib/Plus";
 	import Trash from "phosphor-svelte/lib/Trash";
 
-	import type { ImageLayer } from "$lib/startupImage";
+	import type { ImageLayer } from "#lib/startupImage.ts";
 
 	export let layers: ImageLayer[];
 	export let activeLayerId: string;

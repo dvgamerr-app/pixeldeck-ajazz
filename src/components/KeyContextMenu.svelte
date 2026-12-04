@@ -4,7 +4,7 @@
 	import Pencil from "phosphor-svelte/lib/Pencil";
 	import Trash from "phosphor-svelte/lib/Trash";
 
-	import { portalToBody } from "$lib/portal";
+	import { portalToBody } from "#lib/portal.ts";
 
 	// Viewport coordinates (clientX/clientY): the menu is position: fixed.
 	export let x: number;

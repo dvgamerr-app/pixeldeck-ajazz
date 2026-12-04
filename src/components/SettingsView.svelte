@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { DeviceInfo } from "#lib/DeviceInfo.ts";
+	import type { Profile } from "#lib/Profile.ts";
 
 	import Gear from "phosphor-svelte/lib/Gear";
 	import Star from "phosphor-svelte/lib/Star";
@@ -9,10 +9,10 @@
 	import PopupHeader from "./PopupHeader.svelte";
 	import Tooltip from "./Tooltip.svelte";
 
-	import { getPausedProfileRenderingDevices, resumeProfileRendering } from "$lib/profileRendering";
-	import { settings } from "$lib/settings";
-	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
-	import { PRODUCT_NAME, profileManager } from "$lib/singletons";
+	import { getPausedProfileRenderingDevices, resumeProfileRendering } from "#lib/profileRendering.ts";
+	import { settings } from "#lib/settings.ts";
+	import { inspectedInstance, inspectedParentAction } from "#lib/propertyInspector.ts";
+	import { PRODUCT_NAME, profileManager } from "#lib/singletons.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";

@@ -1,10 +1,10 @@
 <script lang="ts">
-	import type { ActionInstance } from "$lib/ActionInstance";
-	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { ActionInstance } from "#lib/ActionInstance.ts";
+	import type { DeviceInfo } from "#lib/DeviceInfo.ts";
+	import type { Profile } from "#lib/Profile.ts";
 
-	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
-	import { inspectedInstance } from "$lib/propertyInspector";
+	import { getWebserverUrl, getWebSocketPort } from "#lib/ports.ts";
+	import { inspectedInstance } from "#lib/propertyInspector.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onMount } from "svelte";

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { ActionInstance } from "$lib/ActionInstance";
-	import type { Profile } from "$lib/Profile";
+	import type { ActionInstance } from "#lib/ActionInstance.ts";
+	import type { Profile } from "#lib/Profile.ts";
 
 	import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
 	import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
@@ -10,7 +10,7 @@
 	import Trash from "phosphor-svelte/lib/Trash";
 	import Key from "./Key.svelte";
 
-	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
+	import { inspectedInstance, inspectedParentAction } from "#lib/propertyInspector.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 

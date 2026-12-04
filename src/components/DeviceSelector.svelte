@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { DeviceInfo } from "#lib/DeviceInfo.ts";
+	import type { Profile } from "#lib/Profile.ts";
 
-	import { profileManager } from "$lib/singletons";
-	import { completeStartupTask, showStartupTask } from "$lib/startup";
+	import { profileManager } from "#lib/singletons.ts";
+	import { completeStartupTask, showStartupTask } from "#lib/startup.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen, type UnlistenFn } from "@tauri-apps/api/event";

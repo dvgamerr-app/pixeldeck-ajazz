@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { AKP05_MASK } from "$lib/startupImage";
+	import { AKP05_MASK } from "#lib/startupImage.ts";
 </script>
 
 <svg class="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${AKP05_MASK.width} ${AKP05_MASK.height}`} preserveAspectRatio="none" aria-hidden="true">

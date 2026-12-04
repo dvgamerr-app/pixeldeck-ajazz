@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { DeviceInfo } from "$lib/DeviceInfo";
+	import type { DeviceInfo } from "#lib/DeviceInfo.ts";
 
 	import ArrowClockwise from "phosphor-svelte/lib/ArrowClockwise";
 	import Plus from "phosphor-svelte/lib/Plus";
@@ -7,7 +7,7 @@
 	import StartupImageLayerList from "./StartupImageLayerList.svelte";
 	import StartupImageMask from "./StartupImageMask.svelte";
 
-	import { pauseProfileRendering, resumeProfileRendering } from "$lib/profileRendering";
+	import { pauseProfileRendering, resumeProfileRendering } from "#lib/profileRendering.ts";
 	import {
 		AKP05_MASK,
 		MAX_LAYERS,
@@ -26,7 +26,7 @@
 		type ImageLayer,
 		type PersistedLayer,
 		type StartupImageProject,
-	} from "$lib/startupImage";
+	} from "#lib/startupImage.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onMount } from "svelte";
