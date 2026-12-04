@@ -1,8 +1,13 @@
 //! SVG text helpers shared by the plugin crates through `#[path]`.
 //! Each plugin supplies its own font face; everything else is identical.
 
+use skrifa::{
+	FontRef, GlyphId, MetadataProvider,
+	charmap::Charmap,
+	instance::{LocationRef, Size},
+	outline::{DrawSettings, OutlinePen},
+};
 use std::fmt::Write;
-use ttf_parser::{Face, OutlineBuilder};
 
 struct GlyphPath {
 	data: String,
@@ -22,7 +27,7 @@ impl GlyphPath {
 	}
 }
 
-impl OutlineBuilder for GlyphPath {
+impl OutlinePen for GlyphPath {
 	fn move_to(&mut self, x: f32, y: f32) {
 		self.command('M', &[(x, y)]);
 	}
@@ -35,7 +40,7 @@ impl OutlineBuilder for GlyphPath {
 		self.command('Q', &[(x1, y1), (x, y)]);
 	}
 
-	// The argument list is dictated by the `OutlineBuilder` trait.
+	// The argument list is dictated by the `OutlinePen` trait.
 	fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
 		self.command('C', &[(x1, y1), (x2, y2), (x, y)]);
 	}
@@ -45,9 +50,8 @@ impl OutlineBuilder for GlyphPath {
 	}
 }
 
-fn glyph_for(face: &Face<'_>, character: char) -> Option<ttf_parser::GlyphId> {
-	face.glyph_index(character)
-		.or_else(|| face.glyph_index('?'))
+fn glyph_for(charmap: &Charmap<'_>, character: char) -> Option<GlyphId> {
+	charmap.map(character).or_else(|| charmap.map('?'))
 }
 
 #[derive(Clone, Copy)]
@@ -57,39 +61,39 @@ pub struct Placement {
 	pub size: u8,
 }
 
-pub fn text_path(face: &Face<'_>, text: &str, placement: Placement, fill: &str) -> String {
-	let Placement {
-		center,
-		baseline,
-		size,
-	} = placement;
-	let scale = f32::from(size) / f32::from(face.units_per_em());
+pub fn text_path(face: &FontRef<'_>, text: &str, placement: Placement, fill: &str) -> String {
+	let Placement { center, baseline, size } = placement;
+	let scale = f32::from(size) / f32::from(face.metrics(Size::unscaled(), LocationRef::default()).units_per_em);
+	let charmap = face.charmap();
+	let outlines = face.outline_glyphs();
+	let metrics = face.glyph_metrics(Size::unscaled(), LocationRef::default());
 	let mut path = GlyphPath {
 		data: String::with_capacity(text.len() * 80),
 		x: 0.0,
 	};
-	for glyph in text
-		.chars()
-		.filter_map(|character| glyph_for(face, character))
-	{
-		face.outline_glyph(glyph, &mut path);
-		path.x += f32::from(face.glyph_hor_advance(glyph).unwrap_or_default());
+	for glyph in text.chars().filter_map(|character| glyph_for(&charmap, character)) {
+		if let Some(outline) = outlines.get(glyph) {
+			let start = path.data.len();
+			if outline.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut path).is_err() {
+				path.data.truncate(start);
+			}
+		}
+		path.x += metrics.advance_width(glyph).unwrap_or_default();
 	}
 	let x = center - path.x * scale / 2.0;
-	format!(
-		r##"<path d="{}" transform="translate({x:.2} {baseline}) scale({scale:.5} -{scale:.5})" fill="{fill}"/>"##,
-		path.data
-	)
+	format!(r##"<path d="{}" transform="translate({x:.2} {baseline}) scale({scale:.5} -{scale:.5})" fill="{fill}"/>"##, path.data)
 }
 
 #[allow(dead_code)]
-pub fn text_width(face: &Face<'_>, text: &str, size: u8) -> f32 {
+pub fn text_width(face: &FontRef<'_>, text: &str, size: u8) -> f32 {
+	let charmap = face.charmap();
+	let metrics = face.glyph_metrics(Size::unscaled(), LocationRef::default());
 	let advance = text
 		.chars()
-		.filter_map(|character| glyph_for(face, character))
-		.map(|glyph| f32::from(face.glyph_hor_advance(glyph).unwrap_or_default()))
+		.filter_map(|character| glyph_for(&charmap, character))
+		.map(|glyph| metrics.advance_width(glyph).unwrap_or_default())
 		.sum::<f32>();
-	advance * f32::from(size) / f32::from(face.units_per_em())
+	advance * f32::from(size) / f32::from(face.metrics(Size::unscaled(), LocationRef::default()).units_per_em)
 }
 
 pub fn data_uri(svg: &str) -> String {
