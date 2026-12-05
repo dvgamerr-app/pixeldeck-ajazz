@@ -5,19 +5,8 @@ mod svg_text;
 
 pub use svg_text::data_uri;
 
-static PIXELOID: LazyLock<skrifa::FontRef<'static>> = LazyLock::new(|| {
-	skrifa::FontRef::new(include_bytes!("../assets/fonts/PixeloidSans.ttf")).unwrap()
-});
+static PIXELOID: LazyLock<skrifa::FontRef<'static>> = LazyLock::new(|| skrifa::FontRef::new(include_bytes!("../assets/fonts/PixeloidSans.ttf")).unwrap());
 
 pub fn text_path(text: &str, center: f32, baseline: u8, size: u8, fill: &str) -> String {
-	svg_text::text_path(
-		&PIXELOID,
-		text,
-		svg_text::Placement {
-			center,
-			baseline,
-			size,
-		},
-		fill,
-	)
+	svg_text::text_path(&PIXELOID, text, svg_text::Placement { center, baseline, size }, fill)
 }

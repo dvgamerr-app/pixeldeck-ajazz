@@ -6,43 +6,24 @@ use crate::{
 	platform, render,
 };
 
-pub async fn appear(
-	_context: String,
-	kind: ActionKind,
-	settings: &SettingsValue,
-	instance: &Instance,
-) -> OpenActionResult<()> {
+pub async fn appear(_context: String, kind: ActionKind, settings: &SettingsValue, instance: &Instance) -> OpenActionResult<()> {
 	if kind == ActionKind::PowerShell {
-		instance
-			.set_image(Some(render::powershell(settings, "idle")), None)
-			.await?;
+		instance.set_image(Some(render::powershell(settings, "idle")), None).await?;
 	}
 	Ok(())
 }
 
-pub async fn settings_changed(
-	context: String,
-	kind: ActionKind,
-	settings: &SettingsValue,
-	instance: &Instance,
-) -> OpenActionResult<()> {
+pub async fn settings_changed(context: String, kind: ActionKind, settings: &SettingsValue, instance: &Instance) -> OpenActionResult<()> {
 	appear(context, kind, settings, instance).await
 }
 
-pub async fn press(
-	context: String,
-	kind: ActionKind,
-	settings: SettingsValue,
-	instance: &Instance,
-) -> OpenActionResult<()> {
+pub async fn press(context: String, kind: ActionKind, settings: SettingsValue, instance: &Instance) -> OpenActionResult<()> {
 	if kind != ActionKind::PowerShell {
 		return Ok(());
 	}
 
 	let script = setting_string(&settings, "script", "");
-	instance
-		.set_image(Some(render::powershell(&settings, "running")), None)
-		.await?;
+	instance.set_image(Some(render::powershell(&settings, "running")), None).await?;
 	tokio::spawn(async move {
 		let result = platform::run_script(&script).await;
 		let image = render::powershell(&settings, if result.is_ok() { "ok" } else { "error" });

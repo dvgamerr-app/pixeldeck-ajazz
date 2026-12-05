@@ -65,53 +65,27 @@ fn cache_data(runtime: &mut Runtime, key: CacheKey, data: WidgetData) {
 	runtime.cache_clock = runtime.cache_clock.wrapping_add(1);
 	if !runtime.cache.contains_key(&key)
 		&& runtime.cache.len() >= MAX_CACHE_ENTRIES
-		&& let Some(oldest) = runtime
-			.cache
-			.iter()
-			.min_by_key(|(_, entry)| entry.last_used)
-			.map(|(key, _)| key.clone())
+		&& let Some(oldest) = runtime.cache.iter().min_by_key(|(_, entry)| entry.last_used).map(|(key, _)| key.clone())
 	{
 		runtime.cache.remove(&oldest);
 	}
-	runtime.cache.insert(
-		key,
-		CacheEntry {
-			data,
-			last_used: runtime.cache_clock,
-		},
-	);
+	runtime.cache.insert(key, CacheEntry { data, last_used: runtime.cache_clock });
 }
 
-fn initial_frame(
-	runtime: &mut Runtime,
-	kind: ActionKind,
-	settings: &SettingsValue,
-) -> (Option<WidgetData>, String) {
+fn initial_frame(runtime: &mut Runtime, kind: ActionKind, settings: &SettingsValue) -> (Option<WidgetData>, String) {
 	let data = cached_data(runtime, &cache_key(kind, settings));
-	let image = data.as_ref().map_or_else(
-		|| render::loading(kind),
-		|data| render::widget(kind, data, settings),
-	);
+	let image = data.as_ref().map_or_else(|| render::loading(kind), |data| render::widget(kind, data, settings));
 	(data, image)
 }
 
 fn ensure_worker(runtime: &mut Runtime) {
-	if runtime
-		.worker
-		.as_ref()
-		.is_some_and(|worker| !worker.is_finished())
-	{
+	if runtime.worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
 		return;
 	}
 	runtime.worker = Some(tokio::spawn(scheduler()));
 }
 
-pub async fn appear(
-	context: String,
-	kind: ActionKind,
-	settings: SettingsValue,
-	instance: &Instance,
-) -> OpenActionResult<()> {
+pub async fn appear(context: String, kind: ActionKind, settings: SettingsValue, instance: &Instance) -> OpenActionResult<()> {
 	let image = {
 		let mut runtime = RUNTIME.lock().unwrap();
 		let (data, image) = initial_frame(&mut runtime, kind, &settings);
@@ -193,21 +167,9 @@ fn collect_jobs() -> Vec<JobGroup> {
 fn request_key(kind: ActionKind, settings: &SettingsValue) -> String {
 	match kind {
 		ActionKind::Gold => "gold".to_owned(),
-		ActionKind::Currency => format!(
-			"{}:{}",
-			setting_string(settings, "from", "USD").to_uppercase(),
-			setting_string(settings, "to", "THB").to_uppercase()
-		),
-		ActionKind::AirQuality => setting_string(
-			settings,
-			"url",
-			"https://www.iqair.com/th-en/thailand/bangkok/nong-khaem",
-		),
-		ActionKind::Weather => format!(
-			"{}:{}",
-			setting_string(settings, "lat", "13.72"),
-			setting_string(settings, "lon", "100.41")
-		),
+		ActionKind::Currency => format!("{}:{}", setting_string(settings, "from", "USD").to_uppercase(), setting_string(settings, "to", "THB").to_uppercase()),
+		ActionKind::AirQuality => setting_string(settings, "url", "https://www.iqair.com/th-en/thailand/bangkok/nong-khaem"),
+		ActionKind::Weather => format!("{}:{}", setting_string(settings, "lat", "13.72"), setting_string(settings, "lon", "100.41")),
 		ActionKind::WorkHours => "work-hours".to_owned(),
 		ActionKind::Stock => format!(
 			"{}:{}:{}:{}",
@@ -227,9 +189,7 @@ async fn scheduler() {
 		interval.tick().await;
 		for group in collect_jobs() {
 			tokio::spawn(async move {
-				let result = fetch::widget(group.kind, &group.settings)
-					.await
-					.map_err(Failure::from);
+				let result = fetch::widget(group.kind, &group.settings).await.map_err(Failure::from);
 				for (context, generation) in group.targets {
 					finish(context, generation, result.clone()).await;
 				}
@@ -270,26 +230,14 @@ async fn finish(context: String, generation: u64, result: Result<WidgetData, Fai
 				}
 				Err(failure) if failure.unreachable => {
 					entry.unreachable_since = entry.unreachable_since.saturating_add(1);
-					entry.next_due = Instant::now()
-						+ retry_delay(entry.kind, &entry.settings, entry.unreachable_since);
-					log::debug!(
-						"{:?} refresh skipped for {context}: {}",
-						entry.kind,
-						failure.message
-					);
+					entry.next_due = Instant::now() + retry_delay(entry.kind, &entry.settings, entry.unreachable_since);
+					log::debug!("{:?} refresh skipped for {context}: {}", entry.kind, failure.message);
 					entry.data.is_none().then(|| render::offline(entry.kind))
 				}
 				Err(failure) => {
 					entry.unreachable_since = 0;
-					log::warn!(
-						"{:?} refresh failed for {context}: {}",
-						entry.kind,
-						failure.message
-					);
-					entry
-						.data
-						.is_none()
-						.then(|| render::error(&failure.message))
+					log::warn!("{:?} refresh failed for {context}: {}", entry.kind, failure.message);
+					entry.data.is_none().then(|| render::error(&failure.message))
 				}
 			};
 			image.and_then(|image| {
@@ -339,17 +287,10 @@ mod tests {
 			price: 32.5,
 			change_percent: 0.25,
 		});
-		cache_data(
-			&mut runtime,
-			cache_key(ActionKind::Currency, &settings),
-			cached.clone(),
-		);
+		cache_data(&mut runtime, cache_key(ActionKind::Currency, &settings), cached.clone());
 		let (data, cached_image) = initial_frame(&mut runtime, ActionKind::Currency, &settings);
 		assert!(data.is_some());
-		assert_eq!(
-			cached_image,
-			render::widget(ActionKind::Currency, &cached, &settings)
-		);
+		assert_eq!(cached_image, render::widget(ActionKind::Currency, &cached, &settings));
 		assert_ne!(cached_image, first_image);
 	}
 
@@ -433,9 +374,6 @@ mod tests {
 
 		// A widget that has never had data says so instead of raising a data error.
 		let cold = runtime.entries.remove("cold").unwrap();
-		assert_eq!(
-			cold.last_image.as_deref(),
-			Some(render::offline(ActionKind::Currency).as_str())
-		);
+		assert_eq!(cold.last_image.as_deref(), Some(render::offline(ActionKind::Currency).as_str()));
 	}
 }

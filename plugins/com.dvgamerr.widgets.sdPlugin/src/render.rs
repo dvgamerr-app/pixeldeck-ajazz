@@ -2,10 +2,7 @@ use jiff::{ZonedDateTime, civil::Weekday};
 use serde_json::Value as SettingsValue;
 
 use crate::{
-	model::{
-		ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData,
-		setting_i64, setting_string,
-	},
+	model::{ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData, setting_i64, setting_string},
 	pixel::{data_uri, text_path},
 };
 
@@ -45,9 +42,7 @@ fn number_2(value: f64) -> String {
 	let value = if value.abs() < 0.005 { 0.0 } else { value };
 	let formatted = format!("{value:.2}");
 	let (integer, decimals) = formatted.split_once('.').unwrap_or((&formatted, "00"));
-	let (sign, digits) = integer
-		.strip_prefix('-')
-		.map_or(("", integer), |digits| ("-", digits));
+	let (sign, digits) = integer.strip_prefix('-').map_or(("", integer), |digits| ("-", digits));
 	let mut reversed = String::with_capacity(digits.len() + digits.len() / 3);
 	for (index, character) in digits.chars().rev().enumerate() {
 		if index > 0 && index % 3 == 0 {
@@ -60,11 +55,7 @@ fn number_2(value: f64) -> String {
 }
 
 fn signed_number_2(value: f64) -> String {
-	if value >= 0.0 {
-		format!("+{}", number_2(value))
-	} else {
-		number_2(value)
-	}
+	if value >= 0.0 { format!("+{}", number_2(value)) } else { number_2(value) }
 }
 
 fn status(kind: ActionKind, status: &str, accent: &str) -> String {
@@ -113,20 +104,14 @@ pub fn widget(kind: ActionKind, data: &WidgetData, settings: &SettingsValue) -> 
 		(ActionKind::Stock, WidgetData::Stock(data)) => stock(data),
 		(ActionKind::AirQuality, WidgetData::AirQuality(data)) => air_quality(data),
 		(ActionKind::Weather, WidgetData::Weather(data)) => weather(data),
-		(ActionKind::WorkHours, WidgetData::WorkHours) => {
-			work_hours(settings, &ZonedDateTime::now())
-		}
+		(ActionKind::WorkHours, WidgetData::WorkHours) => work_hours(settings, &ZonedDateTime::now()),
 		_ => error("invalid response"),
 	}
 }
 
 fn gold(data: &GoldData, settings: &SettingsValue) -> String {
 	let currency = setting_string(settings, "currency", "USD").to_uppercase();
-	let price = if currency == "THB" {
-		data.price_usd * data.exchange_rate
-	} else {
-		data.price_usd
-	};
+	let price = if currency == "THB" { data.price_usd * data.exchange_rate } else { data.price_usd };
 	let value = number_2(price);
 	let size = if value.len() > 9 { 22 } else { 29 };
 	let content = format!(
@@ -140,11 +125,7 @@ fn gold(data: &GoldData, settings: &SettingsValue) -> String {
 }
 
 fn currency(data: &CurrencyData) -> String {
-	let accent = if data.change_percent >= 0.0 {
-		GREEN
-	} else {
-		RED
-	};
+	let accent = if data.change_percent >= 0.0 { GREEN } else { RED };
 	let value = number_2(data.price);
 	let content = format!(
 		"{}{}{}{}",
@@ -157,11 +138,7 @@ fn currency(data: &CurrencyData) -> String {
 }
 
 fn stock(data: &StockData) -> String {
-	let accent = if data.change_percent >= 0.0 {
-		GREEN
-	} else {
-		RED
-	};
+	let accent = if data.change_percent >= 0.0 { GREEN } else { RED };
 	let title = if data.display_name.is_empty() {
 		data.symbol.clone()
 	} else {
@@ -171,10 +148,7 @@ fn stock(data: &StockData) -> String {
 		.profit_loss
 		.map(|value| format!("P/L {}", signed_number_2(value)))
 		.unwrap_or_else(|| signed(data.change_percent, 2));
-	let open = data
-		.open
-		.map(|value| format!("OPEN {}", number_2(value)))
-		.unwrap_or_else(|| "OPEN --".to_owned());
+	let open = data.open.map(|value| format!("OPEN {}", number_2(value))).unwrap_or_else(|| "OPEN --".to_owned());
 	let content = format!(
 		"{}{}{}{}{}",
 		text_path(&title, 72.0, 32, 13, accent),
@@ -230,40 +204,26 @@ fn weather_icon(data: &WeatherData) -> String {
 	let sky = if data.is_day { YELLOW } else { "#a78bfa" };
 	let precipitation = matches!(data.code, 51..=67 | 80..=82 | 95..=99);
 	let cloud = matches!(data.code, 1..=3 | 45 | 48 | 51..=99);
-	let mut icon = format!(
-		r##"<circle cx="43" cy="57" r="17" fill="none" stroke="{sky}" stroke-width="6"/>"##
-	);
+	let mut icon = format!(r##"<circle cx="43" cy="57" r="17" fill="none" stroke="{sky}" stroke-width="6"/>"##);
 	if cloud {
 		icon.push_str(r##"<path d="M37 78h55c13 0 13-19 1-20-4-17-29-18-35-3-14-4-25 5-21 23z" fill="#172d3a" stroke="#20e3ff" stroke-width="5"/>"##);
 	}
 	if precipitation {
-		icon.push_str(
-			r##"<path d="M49 88l-5 10M67 88l-5 10M85 88l-5 10" stroke="#20e3ff" stroke-width="4"/>"##,
-		);
+		icon.push_str(r##"<path d="M49 88l-5 10M67 88l-5 10M85 88l-5 10" stroke="#20e3ff" stroke-width="4"/>"##);
 	}
 	icon
 }
 
 fn weather(data: &WeatherData) -> String {
 	let description = weather_description(data.code);
-	let accent = if matches!(data.code, 95..=99) {
-		MAGENTA
-	} else {
-		CYAN
-	};
+	let accent = if matches!(data.code, 95..=99) { MAGENTA } else { CYAN };
 	let content = format!(
 		"{}{}{}{}{}",
 		weather_icon(data),
 		text_path(&format!("{} C", data.temperature), 105.0, 54, 22, WHITE),
 		text_path(&format!("FEELS {} C", data.apparent), 105.0, 73, 8, MUTED),
 		text_path(description, 72.0, 116, 13, accent),
-		text_path(
-			&format!("RAIN {}%", data.precipitation),
-			72.0,
-			132,
-			7,
-			"#586576"
-		),
+		text_path(&format!("RAIN {}%", data.precipitation), 72.0, 132, 7, "#586576"),
 	);
 	shell(accent, &content)
 }
@@ -298,11 +258,7 @@ fn work_hours(settings: &SettingsValue, now: &ZonedDateTime) -> String {
 
 pub fn powershell(settings: &SettingsValue, status: &str) -> String {
 	let script = setting_string(settings, "label", "");
-	let script = if script.is_empty() {
-		setting_string(settings, "script", "SCRIPT")
-	} else {
-		script
-	};
+	let script = if script.is_empty() { setting_string(settings, "script", "SCRIPT") } else { script };
 	let (accent, badge) = match status {
 		"running" => (YELLOW, "RUNNING"),
 		"ok" => (GREEN, "COMPLETE"),
@@ -339,14 +295,7 @@ mod tests {
 		let settings = json!({"startH": 9, "endH": 18});
 		for (instant, time, day, status, color, progress) in [
 			("2026-12-04T01:59Z", "08:59", "FRI", "REST", MUTED, "0.0"),
-			(
-				"2026-12-04T02:00Z",
-				"09:00",
-				"FRI",
-				"WORK",
-				"#ff9b57",
-				"0.0",
-			),
+			("2026-12-04T02:00Z", "09:00", "FRI", "WORK", "#ff9b57", "0.0"),
 			("2026-12-04T11:00Z", "18:00", "FRI", "REST", MUTED, "112.0"),
 			("2026-12-05T06:30Z", "13:30", "SAT", "REST", MUTED, "56.0"),
 		] {
@@ -359,9 +308,7 @@ mod tests {
 				text_path(day, 72.0, 100, 10, MUTED),
 				format!(r#"<rect x="16" y="109" width="{progress}" height="8" fill="{color}"/>"#),
 			] {
-				assert!(
-					image.contains(data_uri(&path).strip_prefix("data:image/svg+xml,").unwrap())
-				);
+				assert!(image.contains(data_uri(&path).strip_prefix("data:image/svg+xml,").unwrap()));
 			}
 		}
 	}
