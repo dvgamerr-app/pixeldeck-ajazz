@@ -1,15 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-import type { Action } from "$lib/Action";
-import type { ActionInstance } from "$lib/ActionInstance";
-import type { ActionState } from "$lib/ActionState";
-import type { DeviceInfo } from "$lib/DeviceInfo";
-import type { Profile } from "$lib/Profile";
-import type { ApplicationProfiles } from "$lib/applicationProfiles";
-import type { ProfileFolders } from "$lib/profileFolders";
-import type { GitHubPlugin, ReleaseAsset } from "$lib/plugins";
-import type { StartupTask } from "$lib/startup";
-import type { Settings } from "$lib/settings";
+import type { Action } from "#lib/Action.ts";
+import type { ActionInstance } from "#lib/ActionInstance.ts";
+import type { ActionState } from "#lib/ActionState.ts";
+import type { DeviceInfo } from "#lib/DeviceInfo.ts";
+import type { Profile } from "#lib/Profile.ts";
+import type { ApplicationProfiles } from "#lib/applicationProfiles.ts";
+import type { ProfileFolders } from "#lib/profileFolders.ts";
+import type { GitHubPlugin, ReleaseAsset } from "#lib/plugins.ts";
+import type { StartupTask } from "#lib/startup.ts";
+import type { Settings } from "#lib/settings.ts";
 
 const state = {
 	image: "a.png",

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { type Context } from "$lib/Context";
+import { type Context } from "#lib/Context.ts";
 import { installTauriMock, uninstallTauriMock } from "./helpers/tauri";
 import { freshImport, sleep } from "./helpers/fresh";
 

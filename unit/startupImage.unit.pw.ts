@@ -16,7 +16,7 @@ import {
 	readFile,
 	rotateVector,
 	type ImageLayer,
-} from "$lib/startupImage";
+} from "#lib/startupImage.ts";
 
 const g = globalThis as any;
 const img = (w: number, h: number) => ({ naturalWidth: w, naturalHeight: h }) as unknown as HTMLImageElement;

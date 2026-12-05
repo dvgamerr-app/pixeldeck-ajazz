@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { addToFolders, makeFolders } from "$lib/profileFolders";
+import { addToFolders, makeFolders } from "#lib/profileFolders.ts";
 
 test.describe("makeFolders", () => {
 	test("empty list gives no folders", () => {

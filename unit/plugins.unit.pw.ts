@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { getFetch, isInstallableAsset, matchesQuery, releasesEndpoint, sortInstalledPlugins } from "$lib/plugins";
+import { getFetch, isInstallableAsset, matchesQuery, releasesEndpoint, sortInstalledPlugins } from "#lib/plugins.ts";
 
 test.describe("getFetch", () => {
 	const g = globalThis as any;

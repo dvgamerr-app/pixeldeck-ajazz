@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { isGifImageSource } from "$lib/imageFormat";
+import { isGifImageSource } from "#lib/imageFormat.ts";
 
 test.describe("isGifImageSource", () => {
 	test("rejects undefined and empty", () => {

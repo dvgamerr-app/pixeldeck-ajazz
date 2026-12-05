@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { type Context, contextsEqual } from "$lib/Context";
+import { type Context, contextsEqual } from "#lib/Context.ts";
 
 const base: Context = { device: "sd-1", profile: "Default", controller: "Keypad", position: 2 };
 

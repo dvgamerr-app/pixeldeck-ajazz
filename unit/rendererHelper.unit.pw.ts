@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { CanvasLock, getImage } from "$lib/rendererHelper";
+import { CanvasLock, getImage } from "#lib/rendererHelper.ts";
 import { sleep } from "./helpers/fresh";
 
 // The shared ports module defaults to 57116 (webserver 57118) because these tests never call initPortBase.

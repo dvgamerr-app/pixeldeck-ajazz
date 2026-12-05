@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { type ApplicationProfiles, DEFAULT_APPLICATION, cleanApplicationProfiles, isUnmapped, sortApplicationEntries } from "$lib/applicationProfiles";
+import { type ApplicationProfiles, DEFAULT_APPLICATION, cleanApplicationProfiles, isUnmapped, sortApplicationEntries } from "#lib/applicationProfiles.ts";
 
 test("DEFAULT_APPLICATION constant", () => {
 	expect(DEFAULT_APPLICATION).toBe("opendeck_default");

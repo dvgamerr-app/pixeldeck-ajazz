@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-import type { Context } from "$lib/Context";
-import { type DeviceFrame, DeviceFrameCoordinator } from "$lib/DeviceFrameCoordinator";
+import type { Context } from "#lib/Context.ts";
+import { type DeviceFrame, DeviceFrameCoordinator } from "#lib/DeviceFrameCoordinator.ts";
 import { sleep } from "./helpers/fresh";
 
 const ctx = (position: number, device = "dev", profile = "P", controller = "Keypad"): Context => ({ device, profile, controller, position });
