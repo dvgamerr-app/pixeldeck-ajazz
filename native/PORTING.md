@@ -82,7 +82,7 @@ The Tauri backend (`src-tauri/src`), the Svelte UI (`src/`) and the two plugin c
 Run on Windows 11 with an Ajazz AKP05E_552A attached:
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- `cargo test` (native): 100 passed. `cargo test` (`lib/ajazz-sdk`): 19 passed; with `--features async`: 20 passed.
+- `cargo test` (native): 99 passed; one audio hardware integration test passed explicitly with `--ignored`. `cargo test` (`lib/ajazz-sdk`): 19 passed; with `--features async`: 20 passed.
 - `cargo run` and the release build both log `Registered Ajazz AKP05E_552A as sd-<serial>` with no reader or keep-alive failures.
 - `scripts/package-native.ps1` builds `PixelDeck-<version>-setup.exe`.
 - Physical key-press latency still needs a user interaction check; automated timing covers rendering and actual HID image commits.
@@ -98,3 +98,5 @@ Run on Windows 11 with an Ajazz AKP05E_552A attached:
 On Windows the async driver opens independent input/output handles, each protected by its own mutex. The input handle does not resend initialization. This avoids holding the output mutex during the 50 ms input read, without adding `Sync` to the mutable hidapi backend. The [hidapi Windows backend](https://docs.rs/crate/hidapi/2.6.7/source/etc/hidapi/windows/hid.c) opens handles with shared read/write access. On the AKP05E_552A, ten cached single-slot writes averaged 0.84 ms after this change, versus 61.48 ms with the shared mutex.
 
 Final repeated hardware check: 14 slots in 209.42 ms, cached single-slot writes averaged 0.83 ms, exit 0 with clean shutdown. One earlier run lost the device during cleanup; hardware-check now propagates reset/flush failures instead of reporting success. Main/inspector screenshots were captured from the running GPUI window at the minimum size; browser/DOM audits do not apply to this native app.
+
+Input/output loops run as independent Tokio tasks. The input task yields after each bounded read so cancellation can complete promptly. A real hardware queue probe measured 1.46 ms from enqueue to commit; the API-only cached write averaged 0.84 ms.

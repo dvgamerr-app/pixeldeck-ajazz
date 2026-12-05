@@ -3,7 +3,7 @@
 สำรวจเมื่อ 2026-12-05 บน branch `feat/gpui-native`
 
 สถานะตอนนี้: Phase 0–6 ใน [GPUI_PORT_PLAN.md](GPUI_PORT_PLAN.md) เสร็จครบ
-`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (native 100 ผ่าน, ajazz-sdk 19 ผ่าน / async 20 ผ่าน) ผ่านทั้งหมด
+`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (native 99 ผ่าน + audio hardware integration 1 ผ่านด้วย --ignored, ajazz-sdk 19 ผ่าน / async 20 ผ่าน) ผ่านทั้งหมด
 
 ## P0: ทำก่อน
 
@@ -80,3 +80,7 @@ Reader ยังคง timeout 50 ms แต่ใช้ handle แยกบน W
 การตรวจ hardware ซ้ำรอบสุดท้ายส่งภาพครบ 14 ช่องใน 209.42 ms, cached single-slot เฉลี่ย 0.83 ms และจบด้วย exit 0 โดยไม่มี warning ระหว่าง cleanup รอบก่อนหน้านั้นหนึ่งรอบพบอุปกรณ์หลุด; ตัวตรวจจะคืน failure หาก reset/flush ตอน cleanup ไม่สำเร็จ
 
 Runtime widget/Discord image/title/state updates ไม่เขียน profile ลง disk ทุกเฟรมแล้ว; การแก้ settings/appearance ใน inspector ยังคงบันทึกตามเดิม มี regression test แยกสองกรณีนี้
+
+Reader/writer รันแยก Tokio task และ reader yield หลังแต่ละ bounded read เพื่อยกเลิกได้ทันที ตัว probe บนเครื่องจริงวัดจากเข้าคิวถึง commit 1.46 ms; direct API ที่ cache แล้วเฉลี่ย 0.84 ms
+
+Audio integration test คง assertions เดิมและใช้ --ignored เพราะ hosted Windows runner ไม่มี default sound output (0x80070490); รันบนเครื่องจริงแยกต่างหากแล้วผ่าน
