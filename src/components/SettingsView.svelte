@@ -107,7 +107,7 @@
 
 <Popup show={showPopup} fullscreen onClose={closeSettings} testid="settings-popup">
 	<div class="flex h-full min-h-0 min-w-0 flex-col overflow-x-hidden" data-testid="settings-view">
-		<PopupHeader eyebrow="OpenDeck" title="Settings" closeLabel="Close settings" onClose={closeSettings} testid="settings-header" />
+		<PopupHeader eyebrow="PixelDeck" title="Settings" closeLabel="Close settings" onClose={closeSettings} testid="settings-header" />
 
 		<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
 			<div role="tablist" class="tabs tabs-border mt-3">

@@ -42,7 +42,7 @@
 		<header class="navbar ui-toolbar shrink-0 border-b border-base-300 bg-base-100">
 			<div class="min-w-0">
 				<div class="flex items-center gap-2">
-					<h1 data-testid="device-title" class="ui-title truncate">{activeDevice?.name ?? "OpenDeck"}</h1>
+					<h1 data-testid="device-title" class="ui-title truncate">{activeDevice?.name ?? "PixelDeck"}</h1>
 					{#if activeDevice}
 						<span data-testid="device-connected-badge" class="badge badge-success badge-sm gap-1">
 							<span class="status status-success"></span>

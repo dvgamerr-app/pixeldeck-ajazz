@@ -69,7 +69,7 @@ test.describe("DeviceSelector", () => {
 		await tauri.emit("devices", {});
 		await expect(page.getByTestId("device-view")).toHaveCount(0);
 		await expect(page.getByTestId("device-selector")).toHaveCount(0);
-		await expect(page.getByTestId("device-title")).toHaveText("OpenDeck");
+		await expect(page.getByTestId("device-title")).toHaveText("PixelDeck");
 		await tauri.emit("devices", onlyMain());
 		await expect(page.getByTestId("device-view")).toBeVisible();
 		await expect(page.getByTestId("device-title")).toHaveText("Ajazz AKP05E_552A");
