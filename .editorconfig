@@ -8,6 +8,6 @@ end_of_line = lf
 insert_final_newline = true
 trim_trailing_whitespace = true
 
-[*.{rs,ts,js,svelte,json,css,html}]
+[*.{rs,ts,js,svelte,json,css,html,xml}]
 indent_style = tab
 indent_size = 2
