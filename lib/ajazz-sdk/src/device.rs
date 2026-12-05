@@ -40,6 +40,18 @@ struct ImageCache {
 
 /// Static functions of the struct
 impl Ajazz {
+    #[cfg(all(windows, feature = "async"))]
+    pub(crate) fn open_input(&self) -> Result<Self, AjazzError> {
+        self.initialize()?;
+        // Separate hidapi handles isolate read waits and mutable backend buffers from writes.
+        Ok(Self {
+            kind: self.kind,
+            hid: self.hid.reopen()?,
+            image_cache: RwLock::new(vec![]),
+            initialized: AtomicBool::new(true),
+        })
+    }
+
     /// Attempts to connect to the device
     /// If the connection fails, it will retry up to `attempts` times
     /// If the connection fails after `attempts` retries, it will return an last error
@@ -233,6 +245,7 @@ impl Ajazz {
         self.flush_inner(false)
     }
 
+    #[cfg(feature = "async")]
     pub(crate) fn flush_batch(&self) -> Result<(), AjazzError> {
         self.flush_inner(true)
     }
@@ -448,14 +461,15 @@ impl Ajazz {
 
         let mut page_number = 0;
         let mut bytes_remaining = image_data.len();
+        let mut buf = vec![0x00; image_report_length];
 
         while bytes_remaining > 0 {
             let this_length = bytes_remaining.min(image_report_payload_length);
             let bytes_sent = page_number * image_report_payload_length;
 
-            let mut buf: Vec<u8> = vec![0x00];
-            buf.extend(&image_data[bytes_sent..bytes_sent + this_length]);
-            buf.extend(vec![0x00; image_report_length - buf.len()]);
+            buf.fill(0);
+            buf[1..1 + this_length]
+                .copy_from_slice(&image_data[bytes_sent..bytes_sent + this_length]);
 
             self.hid.write(buf.as_slice())?;
             bytes_remaining -= this_length;

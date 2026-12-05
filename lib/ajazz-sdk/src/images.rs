@@ -5,7 +5,7 @@ use image::imageops::FilterType;
 use crate::{Kind, AjazzError};
 
 /// Image rotation
-#[derive(Copy, Clone, Debug, Hash)]
+#[derive(Copy, Clone, Debug, Hash, PartialEq, Eq)]
 pub enum ImageRotation {
     /// No rotation
     Rot0,
@@ -18,7 +18,7 @@ pub enum ImageRotation {
 }
 
 /// Image mirroring
-#[derive(Copy, Clone, Debug, Hash)]
+#[derive(Copy, Clone, Debug, Hash, PartialEq, Eq)]
 pub enum ImageMirroring {
     /// No image mirroring
     None,
@@ -31,7 +31,7 @@ pub enum ImageMirroring {
 }
 
 /// Image format
-#[derive(Copy, Clone, Debug, Hash)]
+#[derive(Copy, Clone, Debug, Hash, PartialEq, Eq)]
 pub enum ImageMode {
     /// No image
     None,
@@ -40,7 +40,7 @@ pub enum ImageMode {
 }
 
 /// Image format used by the device
-#[derive(Copy, Clone, Debug, Hash)]
+#[derive(Copy, Clone, Debug, Hash, PartialEq, Eq)]
 pub struct ImageFormat {
     /// Image format/mode
     pub mode: ImageMode,
@@ -50,6 +50,46 @@ pub struct ImageFormat {
     pub rotation: ImageRotation,
     /// Image mirroring
     pub mirror: ImageMirroring,
+}
+
+#[cfg(feature = "async")]
+#[derive(Default)]
+pub(crate) struct ImageEncoder {
+    entries: std::collections::VecDeque<(ImageFormat, DynamicImage, Vec<u8>)>,
+}
+
+#[cfg(feature = "async")]
+impl ImageEncoder {
+    pub(crate) fn encode(
+        &mut self,
+        format: ImageFormat,
+        image: DynamicImage,
+    ) -> Result<Vec<u8>, ImageError> {
+        if let Some(index) = self.entries.iter().position(|(cached_format, source, _)| {
+            *cached_format == format && source == &image
+        }) {
+            let entry = self.entries.remove(index).expect("cached index exists");
+            let encoded = entry.2.clone();
+            self.entries.push_front(entry);
+            return Ok(encoded);
+        }
+        if image.as_bytes().len() > 1024 * 1024 {
+            return convert_image_with_format(format, image);
+        }
+        let encoded = convert_image_with_format(format, image.clone())?;
+        self.entries.push_front((format, image, encoded.clone()));
+        while self.entries.len() > 64
+            || self
+                .entries
+                .iter()
+                .map(|(_, source, bytes)| source.as_bytes().len() + bytes.len())
+                .sum::<usize>()
+                > 8 * 1024 * 1024
+        {
+            self.entries.pop_back();
+        }
+        Ok(encoded)
+    }
 }
 
 impl Default for ImageFormat {
@@ -100,7 +140,11 @@ fn convert_image_with_format_and_max_size(
         ImageRotation::Rot270 => image.rotate270(),
     };
 
-    let image = image.resize_exact(ws as u32, hs as u32, FilterType::Triangle);
+    let image = if image.dimensions() == (ws as u32, hs as u32) {
+        image
+    } else {
+        image.resize_exact(ws as u32, hs as u32, FilterType::Triangle)
+    };
 
     // Applying mirroring
     let image = match image_format.mirror {
@@ -110,7 +154,7 @@ fn convert_image_with_format_and_max_size(
         ImageMirroring::Both => image.fliph().flipv(),
     };
 
-    let image_data = image.into_rgb8().to_vec();
+    let image_data = image.into_rgb8().into_raw();
 
     // Encoding image
     match image_format.mode {
@@ -223,6 +267,23 @@ mod tests {
         ImageFormat, ImageMirroring, ImageMode, ImageRotation, convert_image_with_format,
         convert_image_with_format_max_size,
     };
+
+    #[cfg(feature = "async")]
+    #[test]
+    fn cached_encoding_preserves_pixels_and_device_orientation() {
+        let mut encoder = super::ImageEncoder::default();
+        let image = DynamicImage::ImageRgb8(ImageBuffer::from_fn(144, 144, |x, y| {
+            Rgb([x as u8, y as u8, 64])
+        }));
+        for format in [
+            crate::Kind::Akp05E552A.key_image_format(),
+            crate::Kind::Akp05E552A.touch_zone_image_format().unwrap(),
+        ] {
+            let expected = convert_image_with_format(format, image.clone()).unwrap();
+            assert_eq!(encoder.encode(format, image.clone()).unwrap(), expected);
+            assert_eq!(encoder.encode(format, image.clone()).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn jpeg_can_be_reduced_to_fit_a_sixteen_bit_protocol_length() {

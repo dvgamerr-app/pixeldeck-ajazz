@@ -313,5 +313,13 @@ mod tests {
         assert_eq!(packet, expected);
     }
 
-    // TODO: Add test for apply logo image packet
+    #[test]
+    fn boot_logo_commit_uses_the_flush_command_on_both_protocols() {
+        for kind in [Kind::Akp153, Kind::Akp05E552A] {
+            let packet = kind.flush_packet();
+            assert_eq!(&packet[..9], &[0, 0x43, 0x52, 0x54, 0, 0, 0x53, 0x54, 0x50]);
+            assert_eq!(packet.len(), if kind.is_v2_api() { 1025 } else { 513 });
+            assert!(packet[9..].iter().all(|byte| *byte == 0));
+        }
+    }
 }

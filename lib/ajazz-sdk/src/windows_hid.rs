@@ -54,6 +54,8 @@ unsafe extern "C" {
 /// Windows HID handle with a write timeout suitable for multi-report images.
 pub(crate) struct WindowsHidDevice {
     device: NonNull<RawHidDevice>,
+    #[cfg(feature = "async")]
+    path: std::ffi::CString,
 }
 
 // This mirrors the Send guarantee of hidapi::HidDevice, which owns the same
@@ -72,7 +74,16 @@ impl WindowsHidDevice {
         // image is split into many output reports, and the device can require
         // longer while committing a previous frame.
         unsafe { hid_winapi_set_write_timeout(device.as_ptr(), WRITE_TIMEOUT_MS) };
-        Ok(Self { device })
+        Ok(Self {
+            device,
+            #[cfg(feature = "async")]
+            path: path.to_owned(),
+        })
+    }
+
+    #[cfg(feature = "async")]
+    pub(crate) fn reopen(&self) -> HidResult<Self> {
+        Self::open(&self.path)
     }
 
     pub(crate) fn write(&self, data: &[u8]) -> HidResult<usize> {

@@ -15,7 +15,7 @@ use crate::{AjazzError, AjazzInput, DeviceState, Event, Kind};
 use crate::device::Ajazz;
 use crate::input_state::handle_input_state_change;
 use crate::hid::list_devices;
-use crate::images::{convert_image_async, convert_image_with_format};
+use crate::images::{convert_image_async, ImageEncoder};
 
 /// An image change that is committed together with the other changes in the batch.
 pub enum DeviceImageUpdate {
@@ -67,7 +67,10 @@ pub struct AsyncAjazz {
     /// Human-readable device product name.
     pub product_name: String,
     device: Arc<Mutex<Ajazz>>,
+    #[cfg(windows)]
+    input: Arc<Mutex<Ajazz>>,
     healthy: Arc<AtomicBool>,
+    encoder: Arc<std::sync::Mutex<ImageEncoder>>,
 }
 
 /// Static functions of the struct
@@ -79,13 +82,18 @@ impl AsyncAjazz {
         serial: &str,
     ) -> Result<AsyncAjazz, AjazzError> {
         let device = block_in_place(move || Ajazz::connect(hidapi, kind, serial))?;
+        #[cfg(windows)]
+        let input = block_in_place(|| device.open_input())?;
         let product_name = kind.product_name().to_owned();
 
         Ok(AsyncAjazz {
             kind,
             product_name,
             device: Arc::new(Mutex::new(device)),
+            #[cfg(windows)]
+            input: Arc::new(Mutex::new(input)),
             healthy: Arc::new(AtomicBool::new(true)),
+            encoder: Arc::default(),
         })
     }
 
@@ -99,13 +107,18 @@ impl AsyncAjazz {
         let device = block_in_place(move || {
             Ajazz::connect_with_retries(hidapi, kind, serial, attempts)
         })?;
+        #[cfg(windows)]
+        let input = block_in_place(|| device.open_input())?;
         let product_name = kind.product_name().to_owned();
 
         Ok(AsyncAjazz {
             kind,
             product_name,
             device: Arc::new(Mutex::new(device)),
+            #[cfg(windows)]
+            input: Arc::new(Mutex::new(input)),
             healthy: Arc::new(AtomicBool::new(true)),
+            encoder: Arc::default(),
         })
     }
 }
@@ -161,6 +174,9 @@ impl AsyncAjazz {
     /// Poll rate determines how often button state gets checked
     pub async fn read_input(&self, poll_rate: f32) -> Result<AjazzInput, AjazzError> {
         loop {
+            #[cfg(windows)]
+            let device = self.input.lock().await;
+            #[cfg(not(windows))]
             let device = self.device.lock().await;
             self.ensure_healthy()?;
             let result = block_in_place(|| device.read_input(None));
@@ -180,6 +196,9 @@ impl AsyncAjazz {
         &self,
         timeout: Duration,
     ) -> Result<AjazzInput, AjazzError> {
+        #[cfg(windows)]
+        let device = self.input.lock().await;
+        #[cfg(not(windows))]
         let device = self.device.lock().await;
         self.ensure_healthy()?;
         let result = block_in_place(|| device.read_input(Some(timeout)));
@@ -255,6 +274,7 @@ impl AsyncAjazz {
         self.ensure_healthy()?;
         let kind = self.kind;
         let prepared = block_in_place(move || {
+            let mut encoder = self.encoder.lock().map_err(|_| AjazzError::PoisonError)?;
             updates
                 .into_iter()
                 .map(|update| match update {
@@ -262,7 +282,7 @@ impl AsyncAjazz {
                         Ok(PreparedDeviceImageUpdate::Button {
                             key,
                             image_data: image
-                                .map(|image| crate::images::convert_image(kind, image))
+                                .map(|image| encoder.encode(kind.key_image_format(), image))
                                 .transpose()?,
                         })
                     }
@@ -273,7 +293,7 @@ impl AsyncAjazz {
                         Ok(PreparedDeviceImageUpdate::TouchZone {
                             touch,
                             image_data: image
-                                .map(|image| convert_image_with_format(format, image))
+                                .map(|image| encoder.encode(format, image))
                                 .transpose()?,
                         })
                     }
