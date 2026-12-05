@@ -107,6 +107,6 @@ test.describe("no devices", () => {
 		await expect(page.getByTestId("app-main")).toBeVisible();
 		await expect(page.getByTestId("device-view")).toHaveCount(0);
 		await expect(page.getByTestId("device-selector")).toHaveCount(0);
-		await expect(page.getByTestId("device-title")).toHaveText("OpenDeck");
+		await expect(page.getByTestId("device-title")).toHaveText("PixelDeck");
 	});
 });

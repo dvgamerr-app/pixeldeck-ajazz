@@ -158,7 +158,7 @@
 />
 
 <Popup show={showPopup} fullscreen onClose={() => (showPopup = false)} testid="plugin-manager">
-	<PopupHeader eyebrow="OpenDeck" title="Manage plugins" closeLabel="Close plugin manager" onClose={() => (showPopup = false)} testid="plugin-manager-header" />
+	<PopupHeader eyebrow="PixelDeck" title="Manage plugins" closeLabel="Close plugin manager" onClose={() => (showPopup = false)} testid="plugin-manager-header" />
 
 	<div class="ui-section-heading mt-4">
 		<h3 class="ui-title">Installed plugins</h3>
