@@ -49,5 +49,20 @@ jobs:
       - name: Test native app
         run: cargo test --manifest-path native/Cargo.toml
 
+      - name: Clippy ajazz-sdk
+        run: >-
+          cargo clippy --all-targets
+          --manifest-path lib/ajazz-sdk/Cargo.toml -- -D warnings
+
+      - name: Clippy ajazz-sdk async
+        run: >-
+          cargo clippy --all-targets --features async
+          --manifest-path lib/ajazz-sdk/Cargo.toml -- -D warnings
+
       - name: Test ajazz-sdk
         run: cargo test --manifest-path lib/ajazz-sdk/Cargo.toml
+
+      - name: Test ajazz-sdk async
+        run: >-
+          cargo test --features async
+          --manifest-path lib/ajazz-sdk/Cargo.toml

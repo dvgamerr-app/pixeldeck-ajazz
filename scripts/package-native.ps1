@@ -4,7 +4,11 @@
 param([string]$Version)
 $ErrorActionPreference = "Stop"
 $native = Join-Path $PSScriptRoot "..\native"
-$version = if ($Version) { $Version } else { (Select-String -Path (Join-Path $native "Cargo.toml") -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value }
+$manifestVersion = (Select-String -Path (Join-Path $native "Cargo.toml") -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+if ($Version -and $Version -cne $manifestVersion) {
+  throw "Requested version '$Version' does not match native/Cargo.toml '$manifestVersion'"
+}
+$version = $manifestVersion
 
 # GPUI compiles its Direct3D shaders with fxc.exe in release builds; find it in the Windows SDK.
 if (-not $env:GPUI_FXC_PATH) {
