@@ -33,10 +33,16 @@ pub struct SlotImage {
 
 #[derive(Default)]
 struct ImageQueue {
-	pending: Mutex<HashMap<(Controller, u8), Option<RgbaImage>>>,
+	pending: Mutex<PendingImages>,
 	ready: Notify,
 	writing: Mutex<()>,
 	generation: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Default)]
+struct PendingImages {
+	slots: HashMap<(Controller, u8), Option<RgbaImage>>,
+	queued_at: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -138,10 +144,32 @@ impl DeviceManager {
 		drop(managed);
 		log::info!("Registered {} as {}", device.product_name, device_id);
 
-		tokio::select! {
-			_ = stopped.wait_for(|stop| *stop) => {},
-			_ = self.input_loop(&reader, &device_id) => {},
-			_ = self.output_loop(&device, &device_id, &images) => {},
+		let input_manager = self.clone();
+		let input_id = device_id.clone();
+		let mut input_task = tokio::spawn(async move { input_manager.input_loop(&reader, &input_id).await });
+		let output_manager = self.clone();
+		let output_id = device_id.clone();
+		let mut output_task = tokio::spawn(async move { output_manager.output_loop(&device, &output_id, &images).await });
+		let (input_finished, output_finished) = tokio::select! {
+			_ = stopped.wait_for(|stop| *stop) => (false, false),
+			result = &mut input_task => {
+				if let Err(error) = result { log::error!("Input task failed for {device_id}: {error}"); }
+				(true, false)
+			},
+			result = &mut output_task => {
+				if let Err(error) = result { log::error!("Output task failed for {device_id}: {error}"); }
+				(false, true)
+			},
+		};
+		for (finished, task) in [(input_finished, input_task), (output_finished, output_task)] {
+			if !finished {
+				task.abort();
+				if let Err(error) = task.await
+					&& !error.is_cancelled()
+				{
+					log::error!("Device task failed during shutdown for {device_id}: {error}");
+				}
+			}
 		}
 
 		self.inner.connected.write().await.remove(&device_id);
@@ -155,7 +183,9 @@ impl DeviceManager {
 	/// Bounded reads remain independent of image uploads and keep-alive writes.
 	async fn input_loop(&self, reader: &AsyncDeviceStateReader, device_id: &str) {
 		loop {
-			let updates = match reader.read_timeout(INPUT_READ_TIMEOUT).await {
+			let result = reader.read_timeout(INPUT_READ_TIMEOUT).await;
+			tokio::task::yield_now().await;
+			let updates = match result {
 				Ok(updates) => updates,
 				Err(AjazzError::BadData) => {
 					log::debug!("Ignored unsupported input packet from {device_id}");
@@ -177,8 +207,9 @@ impl DeviceManager {
 		let queue = self.inner.images.read().await.get(device_id).cloned();
 		let Some(queue) = queue else { return };
 		let mut pending = queue.pending.lock().await;
+		pending.queued_at.get_or_insert_with(Instant::now);
 		for slot in images {
-			pending.insert((slot.controller, slot.position), slot.image);
+			pending.slots.insert((slot.controller, slot.position), slot.image);
 		}
 		drop(pending);
 		queue.ready.notify_one();
@@ -205,7 +236,7 @@ impl DeviceManager {
 						last_sent.clear();
 						generation = current_generation;
 					}
-					let pending = std::mem::take(&mut *queue.pending.lock().await);
+					let PendingImages { slots: pending, queued_at } = std::mem::take(&mut *queue.pending.lock().await);
 					if self.inner.paused.lock().await.contains(device_id) {
 						last_sent.clear();
 						continue;
@@ -218,7 +249,7 @@ impl DeviceManager {
 						log::warn!("Image upload failed for {device_id}: {error:#}");
 						return;
 					}
-					log::debug!("Uploaded {} changed slots in {:?}", changed.len(), start.elapsed());
+					log::debug!("Uploaded {} changed slots in {:?}; queued-to-commit {:?}", changed.len(), start.elapsed(), queued_at.map(|time| time.elapsed()));
 					last_sent.extend(changed);
 					next_frame = Instant::now() + Duration::from_millis(33);
 				}
@@ -270,7 +301,7 @@ impl DeviceManager {
 			None => None,
 		};
 		if let Some(queue) = &queue {
-			queue.pending.lock().await.clear();
+			*queue.pending.lock().await = PendingImages::default();
 			queue.generation.fetch_add(1, std::sync::atomic::Ordering::Release);
 		}
 		let newly_paused = self.inner.paused.lock().await.insert(device_id.to_owned());
@@ -384,8 +415,8 @@ mod tests {
 			)
 			.await;
 		let pending = queue.pending.lock().await;
-		assert_eq!(pending.len(), 2);
-		assert_eq!(pending[&(Controller::Keypad, 0)].as_ref().unwrap().get_pixel(0, 0)[0], 99);
-		assert_eq!(pending[&(Controller::Encoder, 0)], None);
+		assert_eq!(pending.slots.len(), 2);
+		assert_eq!(pending.slots[&(Controller::Keypad, 0)].as_ref().unwrap().get_pixel(0, 0)[0], 99);
+		assert_eq!(pending.slots[&(Controller::Encoder, 0)], None);
 	}
 }

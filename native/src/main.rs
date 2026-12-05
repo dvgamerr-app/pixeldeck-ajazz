@@ -170,6 +170,7 @@ fn hardware_check(runtime: &tokio::runtime::Runtime) -> anyhow::Result<()> {
 					.await?;
 			}
 			log::info!("Hardware check: cached single-slot encode and commit averaged {:?} over 10 writes", started.elapsed() / 10);
+			devices.queue_images(&info.id, vec![probe]).await;
 		}
 		log::info!(
 			"Hardware check: uploaded and flushed {count} images (keys K1-K{}, zones Z1-Z{}); showing them for 30 seconds",
