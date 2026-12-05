@@ -1,8 +1,8 @@
-use jiff::{ZonedDateTime, civil::Weekday};
+use jiff::{civil::Weekday, ZonedDateTime};
 use serde_json::Value as SettingsValue;
 
 use crate::{
-	model::{ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData, setting_i64, setting_string},
+	model::{setting_i64, setting_string, ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData},
 	pixel::{data_uri, text_path},
 };
 
@@ -55,7 +55,11 @@ fn number_2(value: f64) -> String {
 }
 
 fn signed_number_2(value: f64) -> String {
-	if value >= 0.0 { format!("+{}", number_2(value)) } else { number_2(value) }
+	if value >= 0.0 {
+		format!("+{}", number_2(value))
+	} else {
+		number_2(value)
+	}
 }
 
 fn status(kind: ActionKind, status: &str, accent: &str) -> String {

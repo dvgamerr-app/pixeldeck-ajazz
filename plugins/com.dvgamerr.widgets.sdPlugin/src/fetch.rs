@@ -1,11 +1,11 @@
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use regex::Regex;
 use reqwest::{Client, Response, Url};
 use serde_json::Value as SettingsValue;
 use serde_json::Value;
 use std::{sync::LazyLock, time::Duration};
 
-use crate::model::{ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData, setting_f64, setting_string};
+use crate::model::{setting_f64, setting_string, ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData};
 
 const DEFAULT_AQI_URL: &str = "https://www.iqair.com/th-en/thailand/bangkok/nong-khaem";
 

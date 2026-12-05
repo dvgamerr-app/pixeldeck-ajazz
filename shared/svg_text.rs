@@ -2,11 +2,13 @@
 //! Each plugin supplies its own font face; everything else is identical.
 
 use skrifa::{
-	FontRef, GlyphId, MetadataProvider,
 	charmap::Charmap,
 	instance::{LocationRef, Size},
 	outline::{DrawSettings, OutlineGlyph, OutlinePen},
 };
+
+use skrifa::{FontRef, GlyphId, MetadataProvider};
+
 use std::fmt::Write;
 
 struct GlyphPath {

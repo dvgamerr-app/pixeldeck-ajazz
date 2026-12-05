@@ -1,8 +1,8 @@
-use openaction::{Instance, OpenActionResult, get_instance};
+use openaction::{get_instance, Instance, OpenActionResult};
 use serde_json::Value as SettingsValue;
 
 use crate::{
-	model::{ActionKind, setting_string},
+	model::{setting_string, ActionKind},
 	platform, render,
 };
 

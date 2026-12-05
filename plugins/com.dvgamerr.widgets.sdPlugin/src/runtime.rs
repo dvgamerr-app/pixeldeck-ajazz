@@ -1,4 +1,4 @@
-use openaction::{Instance, OpenActionResult, get_instance};
+use openaction::{get_instance, Instance, OpenActionResult};
 use serde_json::Value as SettingsValue;
 use std::{
 	collections::HashMap,
@@ -9,7 +9,7 @@ use tokio::task::JoinHandle;
 
 use crate::{
 	fetch::{self, Failure},
-	model::{ActionKind, WidgetData, setting_f64, setting_string},
+	model::{setting_f64, setting_string, ActionKind, WidgetData},
 	render,
 };
 
