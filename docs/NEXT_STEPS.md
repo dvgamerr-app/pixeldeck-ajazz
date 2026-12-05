@@ -9,7 +9,7 @@
 
 | # | งาน | เหตุผล / ที่มา |
 |---|---|---|
-| 0.1 | Commit และเปิด PR ของ native port | `native/`, `lib/`, `Cargo.toml`, `Cargo.lock`, `docs/GPUI_PORT_PLAN.md`, `scripts/package-native.ps1`, `.github/workflows/native.yml` ยังเป็น untracked และไฟล์ Tauri/Svelte ที่ลบไปยังไม่ได้ commit งานทั้งหมดจึงยังอยู่แค่ใน working tree ควรแยกเป็น stack 2–3 PR เช่น (1) เพิ่ม `lib/ajazz-sdk` + `native/` (2) ลบ Tauri/Svelte/Bun/Playwright/plugins (3) CI, release, README, CLAUDE.md |
+| 0.1 | Commit และเปิด PR ของ native port | เสร็จ: แยก commit ตามหัวข้อ และเปิด [PR #6](https://github.com/dvgamerr/pixeldeck-ajazz/pull/6) รวม native port กับ UX/performance |
 | 0.2 | จัดการ worktree ค้าง | เสร็จ: worktree สะอาด ไม่มี diff หรือ commit ที่ยังไม่อยู่บน remote; ลบ worktree แล้วและคง branch ไว้ |
 | 0.3 | ทดสอบ release workflow จริงหนึ่งครั้ง | `release.yml` ยังไม่เคยรันกับ native build ควร push tag ทดสอบ (เช่น `v0.1.0-rc`, ต้องแก้ pattern ของ tag ให้รับ pre-release ด้วย) เพื่อยืนยันว่า runner หา `fxc.exe` เจอ และ NSIS ติดตั้งได้ |
 
