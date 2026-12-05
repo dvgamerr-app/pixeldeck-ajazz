@@ -4,6 +4,7 @@ name: Lint app
 on:
   pull_request:
     paths:
+      - ".github/workflows/**"
       - "scripts/lint-app.sh"
       - "package.json"
       - "bun.lock"
@@ -29,6 +30,16 @@ permissions:
 
 jobs:
   lint-app:
+    permissions:
+      contents: read
+      checks: write
+    outputs:
+      test_conclusion: ${{ steps.test-report.outputs.conclusion }}
+      tests_passed: ${{ steps.test-report.outputs.passed }}
+      tests_failed: ${{ steps.test-report.outputs.failed }}
+      tests_skipped: ${{ steps.test-report.outputs.skipped }}
+      tests_url: ${{ steps.test-report.outputs.url_html }}
+
     name: Lint app
     runs-on: ubuntu-latest
     steps:
@@ -38,16 +49,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev xdg-utils
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Cache Bun
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.bun/install/cache
           key: linux-app-bun-${{ hashFiles('bun.lock') }}
@@ -57,20 +68,47 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      - name: Collect frontend test results
+        run: bun test --reporter=junit --reporter-outfile=unit-results.xml
+
       - name: Lint app
         run: ./scripts/lint-app.sh
 
+      - name: Publish Unit Tests
+        id: test-report
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+        uses: dorny/test-reporter@d1b5dff021aa968b288b02285a8bf47471c5928a
+        with:
+          name: Unit Tests
+          path: unit-results.xml
+          reporter: java-junit
+          use-actions-summary: false
+          list-suites: failed
+          list-tests: failed
+          fail-on-error: true
+          fail-on-empty: true
+
   e2e:
+    permissions:
+      contents: read
+      checks: write
+    outputs:
+      test_conclusion: ${{ steps.test-report.outputs.conclusion }}
+      tests_passed: ${{ steps.test-report.outputs.passed }}
+      tests_failed: ${{ steps.test-report.outputs.failed }}
+      tests_skipped: ${{ steps.test-report.outputs.skipped }}
+      tests_url: ${{ steps.test-report.outputs.url_html }}
+
     name: Playwright e2e
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
@@ -79,19 +117,50 @@ jobs:
         run: bunx playwright install --with-deps chromium
 
       - name: Run Playwright tests
-        run: bun run test:e2e
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: e2e-results.xml
+        run: bun run test:e2e --reporter=line,junit
+
+      - name: Publish Browser Tests
+        id: test-report
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+        uses: dorny/test-reporter@d1b5dff021aa968b288b02285a8bf47471c5928a
+        with:
+          name: Browser Tests
+          path: e2e-results.xml
+          reporter: java-junit
+          use-actions-summary: false
+          list-suites: failed
+          list-tests: failed
+          fail-on-error: true
+          fail-on-empty: true
 
   qlty:
-    name: Qlty smells
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+    name: Quality
+    permissions:
+      contents: read
+      security-events: write
+    uses: dvgamerr-app/workflow-pr-quality-gate/.github/workflows/pr-quality.yml@3c1a0cc07818b93ee387308ab12c5002028e2a25
+    with:
+      runtime: bun
+      runtime_version: 1.4.4
+      install_command: bun install --frozen-lockfile --ignore-scripts && bun x --bun svelte-kit sync
+      qlty_scan_scope: diff
+      sarif_upload: false
+      prepare_command: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev xdg-utils
 
-      - name: Install qlty
-        uses: qltysh/qlty-action/install@v2
-
-      - name: Check smells
-        run: qlty smells -a --no-snippets
+  report:
+    name: PR Report
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    needs:
+      - lint-app
+      - e2e
+      - qlty
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: dvgamerr-app/workflow-pr-quality-gate/.github/workflows/pr-report.yml@3c1a0cc07818b93ee387308ab12c5002028e2a25
+    with:
+      title: pixeldeck-ajazz / PR Quality Gate
+      quality_checks: ${{ needs.qlty.outputs.checks }}
+      tester_checks: ${{ format('[{{"name":"Lint app","outcome":"{0}","result":"Lint app job"}},{{"name":"Browser Tests","outcome":"{1}","result":"Browser Tests job"}},{{"name":"Unit Tests","outcome":"{2}","result":"{3} passed · {4} failed · {5} skipped · [Test report]({6})"}},{{"name":"Browser test results","outcome":"{7}","result":"{8} passed · {9} failed · {10} skipped · [Test report]({11})"}}]', needs.lint-app.result, needs.e2e.result, needs.lint-app.outputs.test_conclusion || needs.lint-app.result, needs.lint-app.outputs.tests_passed || 'unavailable', needs.lint-app.outputs.tests_failed || 'unavailable', needs.lint-app.outputs.tests_skipped || 'unavailable', needs.lint-app.outputs.tests_url, needs.e2e.outputs.test_conclusion || needs.e2e.result, needs.e2e.outputs.tests_passed || 'unavailable', needs.e2e.outputs.tests_failed || 'unavailable', needs.e2e.outputs.tests_skipped || 'unavailable', needs.e2e.outputs.tests_url) }}
