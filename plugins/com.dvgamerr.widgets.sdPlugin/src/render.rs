@@ -3,8 +3,8 @@ use serde_json::Value as SettingsValue;
 
 use crate::{
 	model::{
-		setting_i64, setting_string, ActionKind, AirQualityData, CurrencyData, GoldData, StockData,
-		WeatherData, WidgetData,
+		ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData,
+		setting_i64, setting_string,
 	},
 	pixel::{data_uri, text_path},
 };
