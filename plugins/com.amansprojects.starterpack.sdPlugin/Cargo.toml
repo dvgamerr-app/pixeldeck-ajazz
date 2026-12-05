@@ -15,7 +15,7 @@ enigo = { version = "0.6", features = ["serde", "x11rb", "wayland", "libei_tokio
 tokio = { version = "1.53", features = ["full"] }
 os_pipe = "1.2"
 anyhow = "1.0"
-ttf-parser = "0.25"
+skrifa = "0.50.0"
 plotters = { version = "0.3.7", default-features = false, features = ["svg_backend", "line_series"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -35,3 +35,6 @@ windows = { version = "0.61.3", features = [
 	"Win32_System_Variant",
 	"Win32_UI_Shell_PropertiesSystem",
 ] }
+
+[patch.crates-io]
+enigo = { path = "vendor/enigo" }

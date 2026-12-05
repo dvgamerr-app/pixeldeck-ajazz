@@ -48,7 +48,7 @@ urlencoding = "2.1"
 base64 = "0.23"
 roxmltree = "0.21"
 reqwest = { version = "0.13", features = ["json"] }
-zip = { version = "8.6", default-features = false, features = ["deflate", "zstd"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "zstd"] }
 active-win-pos-rs = "0.11"
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 semver = "1.0"
@@ -60,3 +60,8 @@ windows-sys = "0.61"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[patch.crates-io]
+# Keep the upstream VariantStrIter fix on the GTK 3 dependency line.
+glib = { path = "vendor/glib" }
+tauri-plugin-single-instance = { path = "vendor/tauri-plugin-single-instance" }

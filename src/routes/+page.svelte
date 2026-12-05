@@ -1,11 +1,11 @@
 <script lang="ts">
-	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { DeviceInfo } from "#lib/DeviceInfo.ts";
+	import type { Profile } from "#lib/Profile.ts";
 
-	import { initPortBase } from "$lib/ports";
-	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
-	import { actionList, deviceSelector, profileManager } from "$lib/singletons";
-	import { completeStartupTask, showStartupTask } from "$lib/startup";
+	import { initPortBase } from "#lib/ports.ts";
+	import { inspectedInstance, inspectedParentAction } from "#lib/propertyInspector.ts";
+	import { actionList, deviceSelector, profileManager } from "#lib/singletons.ts";
+	import { completeStartupTask, showStartupTask } from "#lib/startup.ts";
 
 	import ActionList from "../components/ActionList.svelte";
 	import DeviceSelector from "../components/DeviceSelector.svelte";

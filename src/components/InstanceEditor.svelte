@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { ActionInstance } from "$lib/ActionInstance";
+	import type { ActionInstance } from "#lib/ActionInstance.ts";
 
-	import { isGifImageSource } from "$lib/imageFormat";
-	import { getImage, resizeImage } from "$lib/rendererHelper";
-	import { portalToPreviewDock } from "$lib/portal";
+	import { isGifImageSource } from "#lib/imageFormat.ts";
+	import { getImage, resizeImage } from "#lib/rendererHelper.ts";
+	import { portalToPreviewDock } from "#lib/portal.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 

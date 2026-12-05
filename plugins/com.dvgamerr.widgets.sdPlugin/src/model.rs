@@ -31,29 +31,15 @@ impl ActionKind {
 	}
 
 	pub fn scheduled(self) -> bool {
-		matches!(
-			self,
-			Self::Gold
-				| Self::Currency
-				| Self::Stock
-				| Self::AirQuality
-				| Self::Weather
-				| Self::WorkHours
-		)
+		matches!(self, Self::Gold | Self::Currency | Self::Stock | Self::AirQuality | Self::Weather | Self::WorkHours)
 	}
 
 	pub fn refresh_interval(self, settings: &SettingsValue) -> Duration {
 		let milliseconds = match self {
 			Self::Gold => setting_u64(settings, "interval", 15).clamp(3, 3_600) * 1_000,
-			Self::Currency | Self::Stock => {
-				setting_u64(settings, "interval", 10_000).clamp(5_000, 3_600_000)
-			}
-			Self::AirQuality => {
-				setting_u64(settings, "interval", 3_600_000).clamp(60_000, 86_400_000)
-			}
-			Self::Weather => {
-				setting_u64(settings, "interval", 1_800_000).clamp(300_000, 86_400_000)
-			}
+			Self::Currency | Self::Stock => setting_u64(settings, "interval", 10_000).clamp(5_000, 3_600_000),
+			Self::AirQuality => setting_u64(settings, "interval", 3_600_000).clamp(60_000, 86_400_000),
+			Self::Weather => setting_u64(settings, "interval", 1_800_000).clamp(300_000, 86_400_000),
 			Self::WorkHours => 60_000,
 			_ => 86_400_000,
 		};
@@ -124,11 +110,7 @@ pub fn setting_f64(settings: &SettingsValue, key: &str) -> Option<f64> {
 	settings
 		.as_object()
 		.and_then(|settings| settings.get(key))
-		.and_then(|value| {
-			value
-				.as_f64()
-				.or_else(|| value.as_str()?.trim().parse().ok())
-		})
+		.and_then(|value| value.as_f64().or_else(|| value.as_str()?.trim().parse().ok()))
 		.filter(|value| value.is_finite())
 }
 
@@ -136,11 +118,7 @@ pub fn setting_i64(settings: &SettingsValue, key: &str, fallback: i64) -> i64 {
 	settings
 		.as_object()
 		.and_then(|settings| settings.get(key))
-		.and_then(|value| {
-			value
-				.as_i64()
-				.or_else(|| value.as_str()?.trim().parse().ok())
-		})
+		.and_then(|value| value.as_i64().or_else(|| value.as_str()?.trim().parse().ok()))
 		.unwrap_or(fallback)
 }
 
@@ -148,10 +126,6 @@ pub fn setting_u64(settings: &SettingsValue, key: &str, fallback: u64) -> u64 {
 	settings
 		.as_object()
 		.and_then(|settings| settings.get(key))
-		.and_then(|value| {
-			value
-				.as_u64()
-				.or_else(|| value.as_str()?.trim().parse().ok())
-		})
+		.and_then(|value| value.as_u64().or_else(|| value.as_str()?.trim().parse().ok()))
 		.unwrap_or(fallback)
 }

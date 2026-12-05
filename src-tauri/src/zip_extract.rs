@@ -45,7 +45,7 @@ pub fn dir_name<S: Read + Seek>(source: S) -> Result<String, ZipExtractError> {
 
 	for i in 0..archive.len() {
 		let file = archive.by_index(i)?;
-		if let Some(c) = PathBuf::from(file.name().replace('\\', "/"))
+		if let Some(c) = PathBuf::from(file.name()?.replace('\\', "/"))
 			.components()
 			.find(|c| c.as_os_str().to_string_lossy().to_lowercase().ends_with(".sdplugin"))
 		{
@@ -73,7 +73,7 @@ pub fn extract<S: Read + Seek>(source: S, target_dir: &Path) -> Result<(), ZipEx
 	debug!("Extracting to {}", target_dir.to_string_lossy());
 	for i in 0..archive.len() {
 		let mut file = archive.by_index(i)?;
-		let relative_path = file.mangled_name();
+		let relative_path = file.mangled_name()?;
 
 		if relative_path.to_string_lossy().is_empty() {
 			continue;
@@ -82,7 +82,7 @@ pub fn extract<S: Read + Seek>(source: S, target_dir: &Path) -> Result<(), ZipEx
 		let mut outpath = target_dir.to_path_buf();
 		outpath.push(relative_path);
 
-		let name = file.name().replace('\\', "/");
+		let name = file.name()?.replace('\\', "/");
 
 		trace!("Extracting {} to {}", name, outpath.to_string_lossy());
 		if name.ends_with('/') {

@@ -1,12 +1,12 @@
 <script lang="ts">
-	import type { DeviceInfo } from "$lib/DeviceInfo";
+	import type { DeviceInfo } from "#lib/DeviceInfo.ts";
 
 	import Popup from "./Popup.svelte";
 	import PopupHeader from "./PopupHeader.svelte";
 	import ProfileOptions from "./ProfileOptions.svelte";
 
-	import { DEFAULT_APPLICATION, isUnmapped, sortApplicationEntries, type ApplicationProfiles } from "$lib/applicationProfiles";
-	import type { ProfileFolders } from "$lib/profileFolders";
+	import { DEFAULT_APPLICATION, isUnmapped, sortApplicationEntries, type ApplicationProfiles } from "#lib/applicationProfiles.ts";
+	import type { ProfileFolders } from "#lib/profileFolders.ts";
 
 	export let show: boolean;
 	export let device: DeviceInfo;

@@ -7,7 +7,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+jiff = "1.1"
 log = "0.4"
 openaction = "2.7"
 regex = "1.13"
@@ -16,5 +16,5 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 simplelog = "0.12"
 tokio = { version = "1.53", features = ["full"] }
-ttf-parser = "0.25"
+skrifa = "0.50.0"
 urlencoding = "2.1"

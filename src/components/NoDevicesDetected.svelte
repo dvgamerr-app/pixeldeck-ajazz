@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { PRODUCT_NAME } from "$lib/singletons";
+	import { PRODUCT_NAME } from "#lib/singletons.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 

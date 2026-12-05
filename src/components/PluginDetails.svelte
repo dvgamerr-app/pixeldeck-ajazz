@@ -3,8 +3,8 @@
 	import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
 	import Popup from "./Popup.svelte";
 
-	import "$lib/shims.ts";
-	import { getFetch } from "$lib/plugins";
+	import "#lib/shims.ts";
+	import { getFetch } from "#lib/plugins.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import DOMPurify from "dompurify";
