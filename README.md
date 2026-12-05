@@ -9,9 +9,9 @@
 Open-source desktop control software built specifically for Ajazz stream controllers.
 
 [![Latest release](https://img.shields.io/github/v/release/dvgamerr/pixeldeck-ajazz?style=flat-square&color=4f8cff)](https://github.com/dvgamerr/pixeldeck-ajazz/releases/latest)
-[![Lint](https://img.shields.io/github/actions/workflow/status/dvgamerr/pixeldeck-ajazz/lint-app.yml?branch=main&style=flat-square&label=checks)](https://github.com/dvgamerr/pixeldeck-ajazz/actions/workflows/lint-app.yml)
+[![Checks](https://img.shields.io/github/actions/workflow/status/dvgamerr/pixeldeck-ajazz/native.yml?branch=main&style=flat-square&label=checks)](https://github.com/dvgamerr/pixeldeck-ajazz/actions/workflows/native.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6d5dfc?style=flat-square)](LICENSE.md)
-[![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-1f9d76?style=flat-square)](#installation)
+[![Windows](https://img.shields.io/badge/platform-Windows-1f9d76?style=flat-square)](#installation)
 
 [Download](https://github.com/dvgamerr/pixeldeck-ajazz/releases/latest) · [Supported devices](#supported-devices) · [Build from source](#development) · [Report a bug](https://github.com/dvgamerr/pixeldeck-ajazz/issues)
 
@@ -21,7 +21,7 @@ Open-source desktop control software built specifically for Ajazz stream control
 
 Pixeldeck Ajazz turns an Ajazz control deck into a flexible desktop workspace. Assign actions to display keys, use rotary encoders and touchscreen zones, organize layouts into profiles, and switch context without reaching for the mouse.
 
-It is a hard fork of [OpenDeck](https://github.com/nekename/OpenDeck), with a bundled Ajazz driver and device-specific layouts maintained in this repository.
+It started as a hard fork of [OpenDeck](https://github.com/nekename/OpenDeck) and is now a native Rust app built with [GPUI](https://www.gpui.rs/): no webview, no plugin runtime, with the Ajazz driver and every action compiled in.
 
 ## Highlights
 
@@ -29,7 +29,7 @@ It is a hard fork of [OpenDeck](https://github.com/nekename/OpenDeck), with a bu
 - **Keys, dials, and touch zones** — configure keypad and encoder actions from one visual editor.
 - **Fast profile workflows** — create folders, rename profiles, map profiles to applications, or page through an ordered set with a dial.
 - **Readable dial feedback** — Profile Pagination shows the active profile and page indicators on supported LCD zones.
-- **Plugin ecosystem** — bundled everyday actions plus support for OpenDeck/Stream Deck-compatible plugins; Wine can run many Windows-only plugins on Linux.
+- **Built-in actions** — Multi/Toggle Action, Run Command, Input Simulation, Switch Profile, Profile Pagination, Device Brightness, System Monitor, Volume, and widgets for gold, currency, stocks, air quality, weather, PowerShell and work hours.
 - **Local-first configuration** — profiles and settings stay on your computer.
 
 ## Supported devices
@@ -55,96 +55,75 @@ Download the newest package from [GitHub Releases](https://github.com/dvgamerr/p
 
 ### Windows
 
-1. Download the `.exe` (NSIS) or `.msi` installer.
-2. Run the installer, connect the device, and launch Pixeldeck Ajazz.
+1. Download `PixelDeck-<version>-setup.exe`.
+2. Run the installer (no administrator rights needed), connect the device, and launch PixelDeck.
 3. If Windows warns about an unsigned community build, verify that it came from this repository before continuing.
 
-### Linux
+Closing the window keeps PixelDeck in the tray when **Run in background** is on; use the tray menu to show or quit it.
 
-1. Prefer the `.deb` or `.rpm` package for your distribution. These packages install the udev rule automatically.
-2. For another package format, install [`40-ajazz.rules`](src-tauri/bundle/40-ajazz.rules) manually:
-
-   ```bash
-   sudo cp src-tauri/bundle/40-ajazz.rules /etc/udev/rules.d/
-   sudo udevadm control --reload-rules
-   sudo udevadm trigger
-   ```
-
-3. Reconnect the device, then start Pixeldeck Ajazz.
-
-AppImage builds are not recommended because USB permissions and plugin execution can vary between distributions. Install [Wine](https://www.winehq.org/) (and Wine Mono when required) if you use plugins distributed only as Windows executables.
+macOS and Linux are not supported by the native app yet.
 
 ## Profile Pagination in 30 seconds
 
 1. Drop **Profile Pagination** onto an encoder/touchscreen zone.
-2. Add profiles under **Available profiles**.
-3. Use the arrow buttons to set the page order.
+2. In the inspector, click profiles to add them as pages; the click order is the page order.
+3. Click a page again to remove it.
 4. Place the action on the same dial position in every selected profile.
 5. Turn the dial to move between profiles; the order wraps at both ends.
 
-The property inspector saves changes immediately. Renamed and deleted profiles are also updated in pagination, application mappings, and Switch Profile actions.
+The inspector saves changes immediately. Renamed and deleted profiles are also updated in pagination, application mappings, and Switch Profile actions.
 
 ## Development
 
 ### Prerequisites
 
-- [Bun 1.3+](https://bun.sh/)
-- A stable [Rust toolchain](https://rustup.rs/)
-- [Tauri 2 system prerequisites](https://tauri.app/start/prerequisites/)
-- Linux only: the `libudev` development package for your distribution
+- A stable [Rust toolchain](https://rustup.rs/) (MSVC on Windows)
+- For release builds: the Windows SDK (for `fxc.exe`) and [NSIS](https://nsis.sourceforge.io/) for the installer
 
 ### Run locally
 
 ```bash
 git clone https://github.com/dvgamerr/pixeldeck-ajazz.git
 cd pixeldeck-ajazz
-bun install --frozen-lockfile
-bun run tauri dev
+cargo run --manifest-path native/Cargo.toml
 ```
 
-Do not start multiple Tauri development sessions at once; both sessions may compete for the same HID device and local plugin ports.
+Only one copy runs at a time; starting a second one brings the first to the front.
 
 ### Useful commands
 
-| Command                                                                                | Purpose                                                      |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `bun run dev`                                                                          | Start the frontend only                                      |
-| `bun run tauri dev`                                                                    | Start the complete desktop application                       |
-| `bun run verify`                                                                       | Format-check, type-check, lint, test, and build the frontend |
-| `cargo test --manifest-path src-tauri/Cargo.toml`                                      | Test the Tauri backend                                       |
-| `cargo test --manifest-path src-tauri/lib/ajazz-sdk/Cargo.toml`                        | Test the Ajazz driver                                        |
-| `cargo test --manifest-path plugins/com.amansprojects.starterpack.sdPlugin/Cargo.toml` | Test bundled actions                                         |
-| `cargo test --manifest-path plugins/com.dvgamerr.widgets.sdPlugin/Cargo.toml`          | Test native dashboard widgets                                |
-| `./scripts/lint-app.sh`                                                                | Run the complete repository validation gate                  |
+| Command | Purpose |
+| --- | --- |
+| `cargo run --manifest-path native/Cargo.toml` | Start the app |
+| `cargo test --manifest-path native/Cargo.toml` | Test the app and built-in actions |
+| `cargo test --manifest-path lib/ajazz-sdk/Cargo.toml` | Test the Ajazz driver |
+| `cargo clippy --all-targets --manifest-path native/Cargo.toml -- -D warnings` | Lint |
+| `pwsh scripts/package-native.ps1` | Release build and NSIS installer |
 
 ### Project map
 
 ```text
-src/                                             Svelte desktop UI
-src-tauri/src/                                   Tauri backend and event bridge
-src-tauri/lib/ajazz-sdk/                         Ajazz HID driver and protocol
-plugins/com.amansprojects.starterpack.sdPlugin/  Bundled actions and inspectors
-plugins/com.dvgamerr.widgets.sdPlugin/           Native data, system, and utility widgets
-tests/                                           Frontend behavior tests
+native/src/            GPUI app: core, device loop, rendering, UI, built-in actions
+native/src/builtin/    Former Starter Pack and Widgets plugins, compiled in
+native/assets/         Icons, fonts and overlay images
+native/installer/      NSIS installer script
+lib/ajazz-sdk/         Ajazz HID driver and protocol
+docs/GPUI_PORT_PLAN.md How the Tauri app was ported
 ```
-
-The Tauri build stages the bundled plugin automatically. Frontend package management uses Bun; keep `bun.lock` in sync with `package.json`.
 
 ## Contributing
 
 Bug reports, device traces, documentation improvements, and focused pull requests are welcome. Before opening a pull request:
 
 1. Keep device-specific geometry and protocol behavior covered by tests.
-2. Run `bun install --frozen-lockfile` from a clean checkout.
-3. Run `./scripts/lint-app.sh` (or the equivalent commands from the table above on Windows).
-4. Describe the device model and operating system used for hardware testing.
+2. Run fmt, clippy and both test suites from the table above.
+3. Describe the device model and operating system used for hardware testing.
 
 ## Troubleshooting
 
-- **Device not detected on Linux:** confirm the udev rule is installed, reload the rules, and reconnect the USB cable.
-- **Plugin does not start on Linux:** check whether it is Windows-only and requires Wine or Wine Mono.
+- **Device not detected:** reconnect the USB cable and check that **Disable devices** is off in Settings; logs are in `%APPDATA%\pixeldeck-native\logs`.
+- **PowerShell widget fails:** put the script in the `scripts` folder next to `pixeldeck-native.exe`.
 - **Profile dial disappears after switching:** add Profile Pagination to the same encoder slot in every profile in its page order.
-- **Two app windows behave unpredictably:** close all instances and start a single Pixeldeck Ajazz session.
 
 ## Credits and license
 
