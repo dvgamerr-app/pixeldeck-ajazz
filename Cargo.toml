@@ -1,0 +1,7 @@
+# Lets `cargo run` / `cargo test` work from the repository root.
+[workspace]
+resolver = "3"
+members = ["native"]
+default-members = ["native"]
+# The driver keeps its own workspace (with its examples).
+exclude = ["lib/ajazz-sdk"]

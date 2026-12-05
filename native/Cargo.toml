@@ -1,0 +1,64 @@
+[package]
+name = "pixeldeck-native"
+version = "0.1.0"
+description = "Native GPUI desktop app for Ajazz stream controllers"
+license = "GPL-3.0-or-later"
+edition = "2024"
+publish = false
+
+[dependencies]
+ab_glyph = "0.2"
+async-trait = "0.1"
+discord-ipc-rust = { git = "https://github.com/nekename/discord-ipc-rust.git", rev = "df2d0d6b165d44af69dbb9acfc973732538c0435" }
+active-win-pos-rs = "0.11"
+ajazz-sdk = { path = "../lib/ajazz-sdk", default-features = false, features = ["async"] }
+anyhow = "1.0"
+base64 = "0.22"
+dirs = "6.0"
+gpui = "0.2.2"
+gpui-component = "0.5.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp"] }
+log = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+simplelog = "0.12"
+tokio = { version = "1", features = ["full"] }
+# Built-in actions (formerly the Starter Pack and Widgets plugins)
+enigo = { version = "0.6", features = ["serde"] }
+jiff = "1.1"
+open = "5.4"
+os_pipe = "1.2"
+plotters = { version = "0.3.7", default-features = false, features = ["svg_backend", "line_series"] }
+regex = "1.13"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "gzip", "form"] }
+resvg = { version = "0.45", default-features = false }
+rfd = "0.15"
+ron = "0.12"
+skrifa = "0.50.0"
+urlencoding = "2.1"
+tray-icon = "0.28.0"
+auto-launch = "0.6.1"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["test-util", "macros", "rt"] }
+
+[target.'cfg(windows)'.dependencies]
+com-policy-config = "0.6"
+# com-policy-config 0.6 uses windows 0.61; keep one ABI-compatible windows version.
+windows = { version = "0.61.3", features = [
+	"Win32_Devices_FunctionDiscovery",
+	"Win32_Foundation",
+	"Win32_Media_Audio",
+	"Win32_Media_Audio_Endpoints",
+	"Win32_System_Com",
+	"Win32_System_Com_StructuredStorage",
+	"Win32_System_Performance",
+	"Win32_System_SystemInformation",
+	"Win32_System_Threading",
+	"Win32_System_Variant",
+	"Win32_UI_Shell_PropertiesSystem",
+] }
+
+[build-dependencies]
+winresource = "0.1.34"

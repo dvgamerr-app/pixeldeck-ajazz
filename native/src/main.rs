@@ -1,0 +1,231 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod actions;
+mod apps;
+mod builtin;
+mod core;
+mod desktop;
+mod device;
+mod forms;
+mod inspector;
+mod model;
+mod panels;
+mod references;
+mod render;
+mod startup;
+mod store;
+mod ui;
+
+use crate::core::Core;
+use crate::store::Store;
+use crate::ui::Workspace;
+
+use gpui::{prelude::*, px, size, App, Application, Bounds, Entity, TitlebarOptions, WindowBounds, WindowOptions};
+use tokio::sync::mpsc;
+
+/// The AKP05E_552A is the primary device: 5 columns, 4 encoders.
+const DEFAULT_COLUMNS: u8 = 5;
+const DEFAULT_ENCODERS: u8 = 4;
+
+fn init_logging(store: &Store) {
+	let level = if cfg!(debug_assertions) { log::LevelFilter::Debug } else { log::LevelFilter::Info };
+	let config = simplelog::ConfigBuilder::new()
+		.add_filter_ignore_str("gpui")
+		.add_filter_ignore_str("naga")
+		.add_filter_ignore_str("wgpu")
+		.build();
+	let mut loggers: Vec<Box<dyn simplelog::SharedLogger>> = vec![simplelog::TermLogger::new(level, config.clone(), simplelog::TerminalMode::Mixed, simplelog::ColorChoice::Auto)];
+	let log_dir = store.log_dir();
+	if std::fs::create_dir_all(&log_dir).is_ok()
+		&& let Ok(file) = std::fs::File::create(log_dir.join("pixeldeck-native.log"))
+	{
+		loggers.push(simplelog::WriteLogger::new(level, config, file));
+	}
+	let _ = simplelog::CombinedLogger::init(loggers);
+	std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+}
+
+/// Start a fresh copy of the app and quit this one.
+pub fn restart(cx: &mut App) {
+	if let Ok(executable) = std::env::current_exe() {
+		let _ = std::process::Command::new(executable).arg("--restarted").spawn();
+	}
+	cx.quit();
+}
+
+/// Open the main window around the long-lived workspace.
+fn open_main_window(workspace: &Entity<Workspace>, cx: &mut App) {
+	let width = ui::minimum_width(DEFAULT_COLUMNS, DEFAULT_ENCODERS);
+	let bounds = Bounds::centered(None, size(px(width), px(760.0)), cx);
+	let options = WindowOptions {
+		window_bounds: Some(WindowBounds::Windowed(bounds)),
+		window_min_size: Some(size(px(width), px(640.0))),
+		titlebar: Some(TitlebarOptions {
+			title: Some("PixelDeck".into()),
+			..Default::default()
+		}),
+		..Default::default()
+	};
+	let workspace = workspace.clone();
+	if let Err(error) = cx.open_window(options, |window, cx| cx.new(|cx| gpui_component::Root::new(workspace, window, cx))) {
+		log::error!("Failed to open the main window: {error:#}");
+	}
+}
+
+/// Bring the main window to the front, reopening it if it was closed to the tray.
+fn show_main_window(workspace: &Entity<Workspace>, cx: &mut App) {
+	match cx.windows().first().copied() {
+		Some(window) => {
+			let _ = window.update(cx, |_, window, _| window.activate_window());
+		}
+		None => open_main_window(workspace, cx),
+	}
+	cx.activate(true);
+}
+
+/// `--hardware-check`: connect the first device, upload a numbered test image to every key and
+/// touch zone, flush, report and exit. Checks the image path end to end without the UI.
+fn hardware_check(runtime: &tokio::runtime::Runtime) -> anyhow::Result<()> {
+	use crate::device::{DeviceEvent, DeviceManager, SlotImage};
+	use crate::model::{ActionState, Controller};
+	runtime.block_on(async {
+		let (tx, mut rx) = mpsc::unbounded_channel();
+		let devices = DeviceManager::new(tx);
+		devices.scan(50).await;
+		let info = loop {
+			match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await {
+				Ok(Some(DeviceEvent::Connected(info))) => break info,
+				Ok(Some(_)) => continue,
+				_ => anyhow::bail!("no device connected within 5 seconds"),
+			}
+		};
+		log::info!("Hardware check on {} ({}): {} keys, {} zones", info.name, info.id, info.key_count(), info.encoders);
+		let renderer = crate::render::Renderer::default();
+		let mut images = Vec::new();
+		for (controller, count) in [(Controller::Keypad, info.key_count()), (Controller::Encoder, usize::from(info.encoders))] {
+			for position in 0..count {
+				let label = match controller {
+					Controller::Keypad => format!("K{}", position + 1),
+					Controller::Encoder => format!("Z{}", position + 1),
+				};
+				let state = ActionState {
+					text: label,
+					colour: "#00FF00".to_owned(),
+					size: 20,
+					..ActionState::default()
+				};
+				let image = renderer.render(controller, None, Some(&state), crate::render::Overlay::default());
+				images.push(SlotImage {
+					controller,
+					position: position as u8,
+					image: Some(image),
+				});
+			}
+		}
+		let count = images.len();
+		devices.push_images(&info.id, images).await?;
+		log::info!(
+			"Hardware check: uploaded and flushed {count} images (keys K1-K{}, zones Z1-Z{}); showing them for 30 seconds",
+			info.key_count(),
+			info.encoders
+		);
+		tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+		devices.reset_all().await;
+		log::info!("Hardware check passed");
+		Ok(())
+	})
+}
+
+fn main() -> anyhow::Result<()> {
+	if std::env::args().any(|argument| argument == "--hardware-check") {
+		let store = Store::new(Store::default_root()?);
+		init_logging(&store);
+		let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+		return hardware_check(&runtime);
+	}
+	let restarted = std::env::args().any(|argument| argument == "--restarted");
+	let listener = match desktop::claim_instance(restarted) {
+		Ok(desktop::Instance::Primary(listener)) => Some(listener),
+		Ok(desktop::Instance::Secondary) => return Ok(()),
+		// Another program holds the port: run anyway rather than refusing to start.
+		Err(_) => None,
+	};
+
+	let store = Store::new(Store::default_root()?);
+	init_logging(&store);
+	if listener.is_none() {
+		log::warn!("Single-instance port is unavailable; running without it");
+	}
+
+	// GPUI owns the main thread; devices and actions run on Tokio worker threads.
+	let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+	let (ui_tx, mut ui_rx) = mpsc::unbounded_channel();
+	let (desktop_tx, mut desktop_rx) = mpsc::unbounded_channel();
+	if let Some(listener) = listener {
+		desktop::serve_instance(listener, desktop_tx.clone());
+	}
+	let core = {
+		let _guard = runtime.enter();
+		Core::start(store, ui_tx)
+	};
+	let handle = runtime.handle().clone();
+
+	Application::new().run(move |cx: &mut App| {
+		gpui_component::init(cx);
+		let workspace = cx.new(|_| Workspace::new(core.clone(), handle));
+		open_main_window(&workspace, cx);
+
+		// Kept alive for the life of the app.
+		let tray = match desktop::create_tray(desktop_tx) {
+			Ok(tray) => Some(tray),
+			Err(error) => {
+				log::warn!("Failed to create the tray icon: {error:#}");
+				None
+			}
+		};
+
+		// Drain core events into the workspace, in order.
+		let pump = workspace.clone();
+		cx.spawn(async move |cx| {
+			while let Some(event) = ui_rx.recv().await {
+				if pump.update(cx, |workspace, cx| workspace.apply(event, cx)).is_err() {
+					break;
+				}
+			}
+		})
+		.detach();
+
+		let shown = workspace.clone();
+		cx.spawn(async move |cx| {
+			while let Some(command) = desktop_rx.recv().await {
+				let _ = cx.update(|cx| match command {
+					desktop::DesktopCommand::Show => show_main_window(&shown, cx),
+					desktop::DesktopCommand::Quit => cx.quit(),
+				});
+			}
+		})
+		.detach();
+
+		// Closing the window keeps the app in the tray when "Run in background" is on.
+		let closing = workspace.clone();
+		let has_tray = tray.is_some();
+		cx.on_window_closed(move |cx| {
+			if cx.windows().is_empty() && !(has_tray && closing.read(cx).settings().background) {
+				cx.quit();
+			}
+		})
+		.detach();
+
+		let shutdown_core = core.clone();
+		cx.on_app_quit(move |_| {
+			let core = shutdown_core.clone();
+			async move { core.shutdown().await }
+		})
+		.detach();
+		cx.activate(true);
+		std::mem::forget(tray);
+	});
+
+	runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+	Ok(())
+}
