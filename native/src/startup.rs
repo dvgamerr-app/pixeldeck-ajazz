@@ -65,6 +65,15 @@ pub fn fitted_size(image: (u32, u32), output: (u32, u32), zoom: f32) -> (f32, f3
 /// Draw the layers in order on black: each centred, offset, rotated about its centre.
 /// `decoded[i]` is the image of `layers[i]`; layers that failed to decode are skipped.
 pub fn compose(layers: &[Layer], decoded: &[Option<RgbaImage>], output: (u32, u32)) -> RgbaImage {
+	compose_scaled(layers, decoded, output, 1.0)
+}
+
+pub fn preview(layers: &[Layer], decoded: &[Option<RgbaImage>], output: (u32, u32)) -> RgbaImage {
+	let scale = 640.0 / output.0.max(1) as f32;
+	compose_scaled(layers, decoded, (640, (output.1 as f32 * scale).round().max(1.0) as u32), scale)
+}
+
+fn compose_scaled(layers: &[Layer], decoded: &[Option<RgbaImage>], output: (u32, u32), offset_scale: f32) -> RgbaImage {
 	let mut canvas = RgbaImage::from_pixel(output.0, output.1, Rgba([0, 0, 0, 255]));
 	for (layer, image) in layers.iter().zip(decoded) {
 		let Some(image) = image else { continue };
@@ -72,8 +81,8 @@ pub fn compose(layers: &[Layer], decoded: &[Option<RgbaImage>], output: (u32, u3
 		if fitted_width < 0.5 || fitted_height < 0.5 {
 			continue;
 		}
-		let center_x = output.0 as f32 / 2.0 + layer.offset_x;
-		let center_y = output.1 as f32 / 2.0 + layer.offset_y;
+		let center_x = output.0 as f32 / 2.0 + layer.offset_x * offset_scale;
+		let center_y = output.1 as f32 / 2.0 + layer.offset_y * offset_scale;
 		let (sin, cos) = layer.rotation.to_radians().sin_cos();
 		let scale_x = image.width() as f32 / fitted_width;
 		let scale_y = image.height() as f32 / fitted_height;

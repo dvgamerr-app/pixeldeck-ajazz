@@ -1,7 +1,8 @@
 use super::ActionEvent;
 
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use tokio::process::Command;
 
 use crate::builtin::starterpack::compat::*;
 
@@ -38,13 +39,19 @@ async fn run_command(event: impl ActionEvent, action: &str, ticks: Option<i16>) 
 	let (mut reader, writer) = os_pipe::pipe()?;
 	let mut command = Command::new(command);
 	command.args(extra_args).arg(value).stdout(Stdio::from(writer.try_clone()?)).stderr(Stdio::from(writer));
+	#[cfg(windows)]
+	command.creation_flags(0x0800_0000);
 	if let Some(home_dir) = std::env::home_dir() {
 		command.current_dir(home_dir);
 	}
-	command.spawn()?.wait()?;
+	let mut child = command.spawn()?;
 	drop(command);
-	let mut output = String::new();
-	reader.read_to_string(&mut output)?;
+	let output = tokio::task::spawn_blocking(move || {
+		let mut output = String::new();
+		reader.read_to_string(&mut output).map(|_| output)
+	});
+	child.wait().await?;
+	let output = output.await??;
 
 	if let Some(path) = settings.get("file").and_then(serde_json::Value::as_str).filter(|path| !path.is_empty()) {
 		tokio::fs::write(path, &output).await?;
@@ -78,4 +85,28 @@ pub fn rotate(event: DialRotateEvent) -> EventHandlerResult {
 	});
 
 	Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+	use super::*;
+
+	#[tokio::test]
+	async fn output_larger_than_the_pipe_buffer_is_drained_while_the_command_runs() {
+		let directory = tempfile::tempdir().unwrap();
+		let output = directory.path().join("output.txt");
+		let event = PluginEvent {
+			action: "com.amansprojects.starterpack.runcommand".into(),
+			context: "test".into(),
+			device: "test".into(),
+			payload: EventPayload {
+				settings: serde_json::json!({ "up": "for /L %i in (1,1,10000) do @echo 012345678901234567890123456789", "file": output }),
+				ticks: 0,
+			},
+		};
+		run_command(event, "up", None).await.unwrap();
+		let output = tokio::fs::read_to_string(output).await.unwrap();
+		assert_eq!(output.lines().count(), 10000);
+		assert!(output.len() > 64 * 1024);
+	}
 }

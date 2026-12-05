@@ -60,9 +60,13 @@ impl Renderer {
 		let mut canvas = RgbaImage::new(width, height);
 		let scale = width as f32 / BASE_SIZE;
 		if let Some(state) = state {
-			if let Some(base) = self.base_image(kind, index, &state.image) {
-				let resized = imageops::resize(base.as_ref(), width, height, imageops::FilterType::Triangle);
-				imageops::overlay(&mut canvas, &resized, 0, 0);
+			let source = if state.image.is_empty() { format!("builtin:{kind:?}:{index}") } else { state.image.clone() };
+			let resized = self.cached(format!("scaled:{width}:{height}:{source}"), || {
+				let base = self.base_image(kind, index, &state.image)?;
+				Some(imageops::resize(base.as_ref(), width, height, imageops::FilterType::Triangle))
+			});
+			if let Some(resized) = resized {
+				imageops::overlay(&mut canvas, resized.as_ref(), 0, 0);
 			}
 			if state.show && !state.text.is_empty() {
 				draw_text(&mut canvas, &self.font, state, scale);
@@ -92,11 +96,11 @@ impl Renderer {
 	}
 
 	fn cached(&self, key: String, load: impl FnOnce() -> Option<RgbaImage>) -> Option<Arc<RgbaImage>> {
-		let mut cache = self.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-		if let Some(image) = cache.get(&key) {
+		if let Some(image) = self.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key) {
 			return Some(image.clone());
 		}
 		let image = Arc::new(load()?);
+		let mut cache = self.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 		if cache.len() >= MAX_DECODED_IMAGES {
 			cache.clear();
 		}
@@ -189,6 +193,25 @@ pub fn parse_colour(colour: &str) -> Rgba<u8> {
 }
 
 fn draw_text(canvas: &mut RgbaImage, font: &FontArc, state: &ActionState, scale: f32) {
+	if !state.bold && !state.italic {
+		draw_text_layer(canvas, font, state, scale);
+		return;
+	}
+	let mut layer = RgbaImage::new(canvas.width(), canvas.height());
+	draw_text_layer(&mut layer, font, state, scale);
+	for (x, y, pixel) in layer.enumerate_pixels() {
+		if pixel[3] == 0 {
+			continue;
+		}
+		let shear = if state.italic { ((canvas.height() as f32 / 2.0 - y as f32) * 0.2).round() as i32 } else { 0 };
+		let width = if state.bold { (2.0 * scale).ceil() as i32 } else { 0 };
+		for offset in 0..=width {
+			blend(canvas, x as i32 + shear + offset - width / 2, y as i32, *pixel, f32::from(pixel[3]) / 255.0);
+		}
+	}
+}
+
+fn draw_text_layer(canvas: &mut RgbaImage, font: &FontArc, state: &ActionState, scale: f32) {
 	let size = f32::from(state.size) * 2.0 * scale;
 	let line_width = 3.0 * scale;
 	let colour = parse_colour(&state.colour);
@@ -329,6 +352,24 @@ pub fn fit_square(image: &RgbaImage) -> RgbaImage {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn bold_and_italic_change_only_the_title_layer() {
+		let renderer = Renderer::default();
+		let mut state = ActionState {
+			text: "Title".into(),
+			..ActionState::default()
+		};
+		let normal = renderer.render(Controller::Keypad, None, Some(&state), Overlay::default());
+		state.bold = true;
+		let bold = renderer.render(Controller::Keypad, None, Some(&state), Overlay::default());
+		assert_ne!(normal, bold);
+		state.bold = false;
+		state.italic = true;
+		assert_ne!(normal, renderer.render(Controller::Keypad, None, Some(&state), Overlay::default()));
+		state.show = false;
+		assert!(renderer.render(Controller::Keypad, None, Some(&state), Overlay::default()).pixels().all(|pixel| pixel[3] == 0));
+	}
 
 	fn png_data_url(image: &RgbaImage) -> String {
 		let mut bytes = Vec::new();

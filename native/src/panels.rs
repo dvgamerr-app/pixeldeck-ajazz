@@ -16,11 +16,14 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::switch::Switch;
+use gpui_component::Disableable as _;
+use gpui_component::{button::Button, Selectable as _, Sizable as _};
 use image::RgbaImage;
 
-pub fn chip(id: impl Into<SharedString>, label: impl Into<SharedString>, active: bool) -> gpui::Stateful<gpui::Div> {
-	div()
-		.id(id.into())
+pub fn chip(id: impl Into<SharedString>, label: impl Into<SharedString>, active: bool) -> Button {
+	Button::new(id.into())
+		.small()
+		.selected(active)
 		.px_2()
 		.py_1()
 		.rounded_md()
@@ -29,8 +32,7 @@ pub fn chip(id: impl Into<SharedString>, label: impl Into<SharedString>, active:
 		.border_1()
 		.border_color(rgb(if active { colour::ACCENT } else { colour::border() }))
 		.when(active, |this| this.bg(Hsla::from(rgb(colour::ACCENT)).opacity(0.2)))
-		.hover(|this| this.bg(rgb(colour::raised())))
-		.child(label.into())
+		.label(label.into())
 }
 
 fn heading(text: &'static str) -> gpui::Div {
@@ -152,18 +154,6 @@ impl Render for SettingsPanel {
 			.child(
 				div()
 					.flex()
-					.justify_between()
-					.items_center()
-					.child(div().text_sm().child("Language"))
-					.child(chip("language-en", "English", settings.language == "en").on_click(cx.listener(|this, _, _, cx| {
-						this.settings.language = "en".to_owned();
-						this.save();
-						cx.notify();
-					}))),
-			)
-			.child(
-				div()
-					.flex()
 					.items_center()
 					.gap_4()
 					.child(div().w(px(120.0)).text_sm().child("Brightness"))
@@ -190,7 +180,7 @@ impl Render for SettingsPanel {
 			.child(self.toggle(
 				"settings-disabledevices",
 				"Disable devices",
-				"Do not connect to any device (takes effect on restart)",
+				"Disconnect devices now and stop reconnecting",
 				settings.disabledevices,
 				|s, v| s.disabledevices = v,
 				cx,
@@ -225,6 +215,8 @@ pub struct ProfilesPanel {
 	mapping: ApplicationProfiles,
 	name: Entity<InputState>,
 	renaming: Option<String>,
+	validation_error: Option<String>,
+	pending_delete: Option<String>,
 	_subscriptions: Vec<Subscription>,
 }
 
@@ -259,6 +251,8 @@ impl ProfilesPanel {
 			mapping,
 			name,
 			renaming: None,
+			validation_error: None,
+			pending_delete: None,
 			_subscriptions: vec![subscription],
 		}
 	}
@@ -278,9 +272,17 @@ impl ProfilesPanel {
 	/// Create a profile, or finish renaming one.
 	fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let name = self.name.read(cx).value().trim().to_owned();
-		if name.is_empty() {
+		if let Err(error) = crate::store::validate_new_profile_id(&name) {
+			self.validation_error = Some(error.to_string());
+			cx.notify();
 			return;
 		}
+		if self.profiles.contains(&name) {
+			self.validation_error = Some("A profile with this name already exists. Choose a different name.".into());
+			cx.notify();
+			return;
+		}
+		self.validation_error = None;
 		let (core, device) = (self.core.clone(), self.device.id.clone());
 		match self.renaming.take() {
 			Some(from) => {
@@ -349,13 +351,29 @@ impl ProfilesPanel {
 					)
 					.when(!active, |this| {
 						this.child(
-							chip(format!("delete-{profile}"), "Delete", false)
-								.text_color(rgb(colour::DANGER))
-								.on_click(cx.listener(move |this, _, _, _| {
+							chip(
+								format!("delete-{profile}"),
+								if self.pending_delete.as_deref() == Some(profile) { "Confirm delete" } else { "Delete" },
+								false,
+							)
+							.text_color(rgb(colour::DANGER))
+							.on_click(cx.listener(move |this, _, _, cx| {
+								if this.pending_delete.as_deref() == Some(&delete) {
 									let (core, device, profile) = (this.core.clone(), this.device.id.clone(), delete.clone());
+									this.pending_delete = None;
 									this.runtime.spawn(async move { core.delete_profile(&device, &profile).await });
-								})),
+								} else {
+									this.pending_delete = Some(delete.clone());
+								}
+								cx.notify();
+							})),
 						)
+						.when(self.pending_delete.as_deref() == Some(profile), |row| {
+							row.child(chip(format!("cancel-delete-{profile}"), "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+								this.pending_delete = None;
+								cx.notify();
+							})))
+						})
 					}),
 			)
 			.into_any_element()
@@ -417,6 +435,7 @@ impl Render for ProfilesPanel {
 					}),
 			)
 			.child(div().flex().flex_col().gap_1().children(rows))
+			.when_some(self.validation_error.clone(), |this, error| this.child(div().text_sm().text_color(rgb(colour::DANGER)).child(error)))
 			.child(heading("APPLICATION PROFILES"))
 			.child(
 				div()
@@ -446,7 +465,15 @@ pub struct StartupEditor {
 	rotation: Entity<SliderState>,
 	status: Option<String>,
 	written: bool,
+	busy: bool,
+	drag: Option<LayerDrag>,
 	_subscriptions: Vec<Subscription>,
+}
+
+struct LayerDrag {
+	index: usize,
+	start: gpui::Point<gpui::Pixels>,
+	offset: (f32, f32),
 }
 
 /// Decode a layer's `data:` URL.
@@ -495,6 +522,8 @@ impl StartupEditor {
 			rotation,
 			status: None,
 			written: false,
+			busy: false,
+			drag: None,
 			_subscriptions: subscriptions,
 		};
 		editor.recompose();
@@ -512,7 +541,7 @@ impl StartupEditor {
 	}
 
 	fn recompose(&mut self) {
-		let image = startup::compose(&self.project.layers, &self.decoded, self.output);
+		let image = startup::preview(&self.project.layers, &self.decoded, self.output);
 		self.preview = Some(to_render_image(&image));
 	}
 
@@ -578,18 +607,74 @@ impl StartupEditor {
 		.detach();
 	}
 
-	fn save(&mut self) {
+	fn save(&mut self, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		self.busy = true;
+		self.status = Some("Saving project…".into());
 		let (core, device, project) = (self.core.clone(), self.device.id.clone(), self.project.clone());
-		self.runtime.spawn(async move { core.save_startup_project(&device, project).await });
+		let job = self.runtime.spawn(async move { core.save_startup_project(&device, project).await });
+		cx.spawn(async move |this, cx| {
+			let result = job.await;
+			match &result {
+				Ok(Err(error)) => log::warn!("Could not save startup project: {error:#}"),
+				Err(error) => log::warn!("Startup project save task failed: {error}"),
+				_ => {}
+			}
+			let _ = this.update(cx, |this, cx| {
+				this.busy = false;
+				this.status = Some(match result {
+					Ok(Ok(())) => "Project saved".into(),
+					Ok(Err(error)) => format!("Could not save project: {error:#}"),
+					Err(error) => format!("Could not save project: {error}"),
+				});
+				cx.notify();
+			});
+		})
+		.detach();
+		cx.notify();
 	}
 
 	fn write(&mut self, cx: &mut Context<Self>) {
-		self.save();
-		let image = image::DynamicImage::ImageRgba8(startup::compose(&self.project.layers, &self.decoded, self.output));
+		if self.busy {
+			return;
+		}
+		self.busy = true;
+		self.status = Some("Writing startup image…".into());
 		let (core, device) = (self.core.clone(), self.device.id.clone());
-		self.runtime.spawn(async move { core.set_startup_image(&device, image).await });
-		self.written = true;
-		self.status = Some("Startup image written. Profile images resume when this editor closes.".to_owned());
+		let (project, decoded, output) = (self.project.clone(), self.decoded.clone(), self.output);
+		let recovery = (core.clone(), device.clone());
+		let job = self.runtime.spawn(async move {
+			core.save_startup_project(&device, project.clone()).await?;
+			let image = tokio::task::spawn_blocking(move || image::DynamicImage::ImageRgba8(startup::compose(&project.layers, &decoded, output))).await?;
+			core.set_startup_image(&device, image).await
+		});
+		cx.spawn(async move |this, cx| {
+			let result = job.await;
+			match &result {
+				Ok(Err(error)) => log::warn!("Could not write startup image: {error:#}"),
+				Err(error) => log::warn!("Startup image write task failed: {error}"),
+				_ => {}
+			}
+			let succeeded = matches!(result, Ok(Ok(())));
+			if this
+				.update(cx, |this, cx| {
+					this.busy = false;
+					this.written |= succeeded;
+					this.status = Some(match result {
+						Ok(Ok(())) => "Startup image written. Close this editor to resume your profile.".into(),
+						Ok(Err(error)) => format!("Could not write startup image: {error:#}"),
+						Err(error) => format!("Could not write startup image: {error}"),
+					});
+					cx.notify();
+				})
+				.is_err() && succeeded
+			{
+				recovery.0.resume_rendering(&recovery.1).await;
+			}
+		})
+		.detach();
 		cx.notify();
 	}
 
@@ -616,12 +701,53 @@ impl Render for StartupEditor {
 		let scale = 640.0 / self.output.0 as f32;
 		let show_mask = self.output == (810, 470);
 		let preview = div()
+			.id("startup-preview")
 			.relative()
 			.w(px(self.output.0 as f32 * scale))
 			.h(px(self.output.1 as f32 * scale))
 			.bg(rgb(0x000000))
 			.when_some(self.preview.clone(), |this, image| this.child(img(ImageSource::from(image)).size_full()))
-			.when(show_mask, |this| this.children(self.render_mask(scale)));
+			.when(show_mask, |this| this.children(self.render_mask(scale)))
+			.on_mouse_down(
+				gpui::MouseButton::Left,
+				cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+					this.drag = this.selected.and_then(|index| {
+						this.project.layers.get(index).map(|layer| LayerDrag {
+							index,
+							start: event.position,
+							offset: (layer.offset_x, layer.offset_y),
+						})
+					});
+				}),
+			)
+			.on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+				if !event.dragging() {
+					this.drag = None;
+					return;
+				}
+				let Some(drag) = &this.drag else { return };
+				let Some(layer) = this.project.layers.get_mut(drag.index) else { return };
+				layer.offset_x = (drag.offset.0 + f32::from(event.position.x - drag.start.x) / scale).clamp(-(this.output.0 as f32), this.output.0 as f32);
+				layer.offset_y = (drag.offset.1 + f32::from(event.position.y - drag.start.y) / scale).clamp(-(this.output.1 as f32), this.output.1 as f32);
+				this.recompose();
+				cx.notify();
+			}))
+			.on_mouse_up(
+				gpui::MouseButton::Left,
+				cx.listener(|this, _, window, cx| {
+					this.drag = None;
+					this.load_sliders(window, cx);
+					cx.notify();
+				}),
+			)
+			.on_mouse_up_out(
+				gpui::MouseButton::Left,
+				cx.listener(|this, _, window, cx| {
+					this.drag = None;
+					this.load_sliders(window, cx);
+					cx.notify();
+				}),
+			);
 		let layers = self.project.layers.iter().enumerate().map(|(index, layer)| {
 			let active = self.selected == Some(index);
 			div()
@@ -702,15 +828,21 @@ impl Render for StartupEditor {
 			.child(preview)
 			.child(
 				div()
+					.text_xs()
+					.text_color(rgb(colour::muted()))
+					.child("Choose a layer, then drag the preview to position it. Sliders offer precise control."),
+			)
+			.child(
+				div()
 					.flex()
 					.gap_2()
 					.child(chip("startup-add", "Add image", false).on_click(cx.listener(|this, _, _, cx| this.add_layer(cx))))
-					.child(chip("startup-save", "Save project", false).on_click(cx.listener(|this, _, _, cx| {
-						this.save();
-						this.status = Some("Project saved".to_owned());
-						cx.notify();
-					})))
-					.child(chip("startup-write", "Write to device", false).on_click(cx.listener(|this, _, _, cx| this.write(cx)))),
+					.child(chip("startup-save", "Save project", false).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.save(cx))))
+					.child(
+						chip("startup-write", if self.busy { "Working…" } else { "Write to device" }, false)
+							.disabled(self.busy)
+							.on_click(cx.listener(|this, _, _, cx| this.write(cx))),
+					),
 			)
 			.when_some(self.status.clone(), |this, status| this.child(div().text_xs().text_color(rgb(colour::muted())).child(status)))
 			.child(heading("LAYERS (bottom to top)"))

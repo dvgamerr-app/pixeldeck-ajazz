@@ -70,6 +70,7 @@ enum Flash {
 }
 
 struct Session {
+	generation: Arc<()>,
 	info: DeviceInfo,
 	profile_id: String,
 	profile: Profile,
@@ -78,6 +79,7 @@ struct Session {
 	visible: HashMap<String, Visible>,
 	/// Ok/alert overlays and the generation that set them, by slot.
 	flashes: HashMap<(Controller, u8), (Flash, u64)>,
+	images: HashMap<(Controller, u8), Arc<RgbaImage>>,
 }
 
 enum Lifecycle {
@@ -182,6 +184,21 @@ fn instance_at<'a>(profile: &'a mut Profile, visible: &Visible) -> Option<&'a mu
 	}
 }
 
+fn merge_action_state(before: &ActionInstance, after: &ActionInstance, current: &mut ActionInstance) -> bool {
+	if current.kind != before.kind || current.settings != before.settings || current.children.len() != before.children.len() {
+		return false;
+	}
+	let mut changed = false;
+	if after.current_state != before.current_state && current.current_state == before.current_state {
+		current.current_state = after.current_state;
+		changed = true;
+	}
+	for ((before, after), current) in before.children.iter().zip(&after.children).zip(&mut current.children) {
+		changed |= merge_action_state(before, after, current);
+	}
+	changed
+}
+
 /// Brightness after a `deviceBrightness` event (`set`, `increase`, `decrease`), clamped to 0..=100.
 pub fn adjusted_brightness(current: u8, action: &str, value: u8) -> u8 {
 	let current = i16::from(current);
@@ -207,7 +224,10 @@ pub struct Core {
 	application_profiles: Arc<Mutex<ApplicationProfiles>>,
 	/// Profile to restore per device when the mapped application loses focus.
 	previous_profiles: Arc<Mutex<HashMap<String, String>>>,
+	input_lanes: Arc<Mutex<InputLanes>>,
 }
+
+type InputLanes = HashMap<(String, Controller, u8), mpsc::Sender<(Event, Arc<()>)>>;
 
 impl Core {
 	/// Start device scanning, the device event loop and the action host on the current Tokio runtime.
@@ -234,6 +254,7 @@ impl Core {
 			applications: Arc::default(),
 			application_profiles: Arc::new(Mutex::new(application_profiles)),
 			previous_profiles: Arc::default(),
+			input_lanes: Arc::default(),
 		};
 		let _ = core.ui.send(UiEvent::Settings(settings));
 		tokio::spawn(core.clone().watch_applications());
@@ -323,10 +344,8 @@ impl Core {
 		let _ = self.ui.send(UiEvent::Applications { seen, profiles });
 	}
 
-	pub async fn save_startup_project(&self, device_id: &str, project: crate::startup::Project) {
-		if let Err(error) = self.store.save_startup_project(device_id, &project) {
-			self.report(format!("Failed to save the startup image project: {error:#}"));
-		}
+	pub async fn save_startup_project(&self, device_id: &str, project: crate::startup::Project) -> anyhow::Result<()> {
+		self.store.save_startup_project(device_id, &project)
 	}
 
 	/// The action event for a visible context, with its device.
@@ -407,12 +426,14 @@ impl Core {
 				let profile = self.load_profile(&info, &profile_id);
 				let device_id = info.id.clone();
 				let mut session = Session {
+					generation: Arc::new(()),
 					info,
 					profile_id,
 					profile,
 					pressed: HashSet::new(),
 					visible: HashMap::new(),
 					flashes: HashMap::new(),
+					images: HashMap::new(),
 				};
 				let changes = Self::sync_lifecycle(&mut session);
 				self.sessions.lock().await.insert(device_id.clone(), session);
@@ -420,6 +441,7 @@ impl Core {
 				run_lifecycle(changes).await;
 			}
 			DeviceEvent::Disconnected(device_id) => {
+				self.input_lanes.lock().await.retain(|(device, _, _), _| device != &device_id);
 				let mut sessions = self.sessions.lock().await;
 				let changes = sessions
 					.remove(&device_id)
@@ -430,13 +452,42 @@ impl Core {
 				run_lifecycle(changes).await;
 			}
 			DeviceEvent::Input(device_id, event) => {
+				if self.settings.lock().await.disabledevices {
+					return;
+				}
+				let generation = self.sessions.lock().await.get(&device_id).map(|session| session.generation.clone());
+				let Some(generation) = generation else { return };
 				log::debug!("Input {event:?} from {device_id}");
-				self.handle_input(&device_id, event).await;
+				let (controller, position) = match &event {
+					Event::ButtonDown(position) | Event::ButtonUp(position) => (Controller::Keypad, *position),
+					Event::EncoderDown(position) | Event::EncoderUp(position) | Event::EncoderTwist(position, _) => (Controller::Encoder, *position),
+				};
+				let key = (device_id.clone(), controller, position);
+				let sender = {
+					let mut lanes = self.input_lanes.lock().await;
+					lanes
+						.entry(key)
+						.or_insert_with(|| {
+							let (sender, mut receiver) = mpsc::channel(64);
+							let core = self.clone();
+							let device_id = device_id.clone();
+							tokio::spawn(async move {
+								while let Some((event, generation)) = receiver.recv().await {
+									core.handle_input(&device_id, event, &generation).await;
+								}
+							});
+							sender
+						})
+						.clone()
+				};
+				if sender.send((event, generation)).await.is_err() {
+					log::debug!("Input lane closed for {device_id}");
+				}
 			}
 		}
 	}
 
-	async fn handle_input(&self, device_id: &str, event: Event) {
+	async fn handle_input(&self, device_id: &str, event: Event, generation: &Arc<()>) {
 		let (controller, position, input) = match event {
 			Event::ButtonDown(key) => (Controller::Keypad, key, InputEvent::KeyDown),
 			Event::ButtonUp(key) => (Controller::Keypad, key, InputEvent::KeyUp),
@@ -445,7 +496,9 @@ impl Core {
 			Event::EncoderTwist(dial, ticks) => (Controller::Encoder, dial, InputEvent::DialRotate(ticks.into())),
 		};
 		let mut sessions = self.sessions.lock().await;
-		let Some(session) = sessions.get_mut(device_id) else { return };
+		let Some(session) = sessions.get_mut(device_id).filter(|session| Arc::ptr_eq(&session.generation, generation)) else {
+			return;
+		};
 		match input {
 			InputEvent::KeyDown | InputEvent::DialDown => {
 				session.pressed.insert((controller, position));
@@ -456,22 +509,39 @@ impl Core {
 			InputEvent::DialRotate(_) => {}
 		}
 		let profile_id = session.profile_id.clone();
+		let instance = session.profile.slot_mut(controller, position).and_then(|slot| slot.as_ref()).cloned();
+		drop(sessions);
+		self.refresh(device_id, Some((controller, position))).await;
+		let Some(mut instance) = instance else { return };
+		let before = instance.clone();
 		let runner = BuiltinRunner {
 			device: device_id,
 			profile: &profile_id,
 			controller,
 			position,
 		};
-		if let Some(Some(instance)) = session.profile.slot_mut(controller, position) {
-			match input {
-				InputEvent::KeyDown => actions::key_down(instance, &runner).await,
-				InputEvent::KeyUp => actions::key_up(instance, &runner).await,
-				other => actions::dial(instance, other, &runner).await,
-			}
+		match input {
+			InputEvent::KeyDown => actions::key_down(&mut instance, &runner).await,
+			InputEvent::KeyUp => actions::key_up(&mut instance, &runner).await,
+			other => actions::dial(&mut instance, other, &runner).await,
 		}
-		if input == InputEvent::KeyUp {
-			self.save(device_id, session);
+		if instance == before {
+			return;
 		}
+		let mut sessions = self.sessions.lock().await;
+		let Some(session) = sessions
+			.get_mut(device_id)
+			.filter(|session| session.profile_id == profile_id && Arc::ptr_eq(&session.generation, generation))
+		else {
+			return;
+		};
+		let Some(current) = session.profile.slot_mut(controller, position).and_then(Option::as_mut) else {
+			return;
+		};
+		if !merge_action_state(&before, &instance, current) {
+			return;
+		}
+		self.save(device_id, session);
 		drop(sessions);
 		self.refresh(device_id, Some((controller, position))).await;
 	}
@@ -531,7 +601,7 @@ impl Core {
 		let Some(session) = sessions.get_mut(&device_id) else { return };
 		let Some(instance) = instance_at(&mut session.profile, &visible) else { return };
 		change(instance);
-		self.save(&device_id, session);
+		// Runtime meters redraw frequently; configured edits persist through edit_profile.
 		drop(sessions);
 		self.refresh(&device_id, Some((visible.controller, visible.position))).await;
 	}
@@ -567,21 +637,27 @@ impl Core {
 
 	/// Re-render one slot, or every slot when `only` is `None`, push to the device and notify the UI.
 	async fn refresh(&self, device_id: &str, only: Option<(Controller, u8)>) {
-		let sessions = self.sessions.lock().await;
-		let Some(session) = sessions.get(device_id) else { return };
+		let mut sessions = self.sessions.lock().await;
+		let Some(session) = sessions.get_mut(device_id) else { return };
 		let render_slot = |controller: Controller, position: usize, slot: &Option<ActionInstance>| {
 			let key = (controller, position as u8);
+			if only.is_some_and(|changed| changed != key)
+				&& let Some(image) = session.images.get(&key)
+			{
+				return image.clone();
+			}
 			let flash = session.flashes.get(&key).map(|(flash, _)| *flash);
 			let overlay = Overlay {
 				pressed: session.pressed.contains(&key),
 				ok: flash == Some(Flash::Ok),
 				alert: flash == Some(Flash::Alert),
 			};
+			let visual = slot.as_ref().map(ActionInstance::visual);
 			Arc::new(self.renderer.render_state(
 				controller,
-				slot.as_ref().map(|instance| instance.kind),
-				slot.as_ref().map_or(0, |instance| usize::from(instance.current_state)),
-				slot.as_ref().and_then(ActionInstance::state),
+				visual.map(|instance| instance.kind),
+				visual.map_or(0, |instance| usize::from(instance.current_state)),
+				visual.and_then(ActionInstance::state),
 				overlay,
 			))
 		};
@@ -614,6 +690,11 @@ impl Core {
 				}
 			}
 		}
+		for (controller, images) in [(Controller::Keypad, &keys), (Controller::Encoder, &sliders)] {
+			for (position, image) in images.iter().enumerate() {
+				session.images.insert((controller, position as u8), image.clone());
+			}
+		}
 		let snapshot = Snapshot {
 			info: session.info.clone(),
 			profile_id: session.profile_id.clone(),
@@ -624,10 +705,8 @@ impl Core {
 		};
 		// Sent while the sessions lock is held, so a snapshot can never arrive after `DeviceRemoved`.
 		let _ = self.ui.send(UiEvent::Device(Box::new(snapshot)));
+		self.devices.queue_images(device_id, uploads).await;
 		drop(sessions);
-		if let Err(error) = self.devices.push_images(device_id, uploads).await {
-			log::warn!("Failed to update images on {device_id}: {error:#}");
-		}
 	}
 
 	/// Apply `change` to the selected profile of a device, save it, sync handlers and redraw.
@@ -719,6 +798,22 @@ impl Core {
 		.await;
 	}
 
+	pub async fn restore_instance(&self, device_id: &str, profile_id: &str, controller: Controller, position: u8, instance: Option<ActionInstance>) {
+		let mut sessions = self.sessions.lock().await;
+		let Some(session) = sessions.get_mut(device_id) else { return };
+		if session.profile_id != profile_id {
+			self.report("Switch back to the original profile before undoing this change.".into());
+			return;
+		}
+		let Some(slot) = session.profile.slot_mut(controller, position) else { return };
+		*slot = instance;
+		self.save(device_id, session);
+		let changes = Self::sync_lifecycle(session);
+		drop(sessions);
+		run_lifecycle(changes).await;
+		self.refresh(device_id, Some((controller, position))).await;
+	}
+
 	/// Move or swap two slots of the same controller; cross-controller moves are rejected by the type.
 	pub async fn move_instance(&self, device_id: &str, controller: Controller, from: u8, to: u8) {
 		self.edit_profile(device_id, |profile| {
@@ -776,6 +871,7 @@ impl Core {
 		self.save(device_id, session);
 		session.profile = self.load_profile(&session.info, profile_id);
 		session.profile_id = profile_id.to_owned();
+		session.generation = Arc::new(());
 		session.pressed.clear();
 		session.flashes.clear();
 		if let Err(error) = self.store.set_selected_profile(device_id, profile_id) {
@@ -790,7 +886,7 @@ impl Core {
 	pub async fn create_profile(&self, device_id: &str, profile_id: &str) {
 		let info = self.sessions.lock().await.get(device_id).map(|session| session.info.clone());
 		let Some(info) = info else { return };
-		let result = crate::store::validate_profile_id(profile_id).and_then(|()| {
+		let result = crate::store::validate_new_profile_id(profile_id).and_then(|()| {
 			if self.store.list_profiles(device_id)?.iter().any(|existing| existing == profile_id) {
 				anyhow::bail!("a profile named {profile_id} already exists");
 			}
@@ -856,6 +952,7 @@ impl Core {
 		{
 			// Contexts embed the profile name, so handlers see the instances move.
 			session.profile_id = to.to_owned();
+			session.generation = Arc::new(());
 			changes = Self::sync_lifecycle(session);
 		}
 		drop(sessions);
@@ -867,6 +964,17 @@ impl Core {
 		let previous = std::mem::replace(&mut *self.settings.lock().await, settings.clone());
 		if let Err(error) = self.store.save_settings(&settings) {
 			self.report(format!("Failed to save settings: {error:#}"));
+		}
+		if previous.disabledevices != settings.disabledevices {
+			if settings.disabledevices {
+				for session in self.sessions.lock().await.values_mut() {
+					session.generation = Arc::new(());
+				}
+			}
+			self.devices.set_disabled(settings.disabledevices).await;
+			if !settings.disabledevices {
+				self.devices.scan(settings.brightness).await;
+			}
 		}
 		if previous.brightness != settings.brightness {
 			self.devices.set_brightness(settings.brightness).await;
@@ -880,10 +988,8 @@ impl Core {
 	}
 
 	/// Write a boot logo; profile rendering resumes with `resume_rendering`.
-	pub async fn set_startup_image(&self, device_id: &str, image: image::DynamicImage) {
-		if let Err(error) = self.devices.set_startup_image(device_id, image).await {
-			self.report(format!("Failed to write the startup image: {error:#}"));
-		}
+	pub async fn set_startup_image(&self, device_id: &str, image: image::DynamicImage) -> anyhow::Result<()> {
+		self.devices.set_startup_image(device_id, image).await
 	}
 
 	pub async fn resume_rendering(&self, device_id: &str) {
@@ -895,20 +1001,30 @@ impl Core {
 		&self.store
 	}
 
+	pub async fn rescan_devices(&self) {
+		let settings = self.settings.lock().await.clone();
+		if !settings.disabledevices {
+			self.devices.scan(settings.brightness).await;
+		}
+	}
+
 	pub async fn shutdown(&self) {
+		if let Err(error) = self.devices.shutdown().await {
+			self.report(format!("{error:#}"));
+		}
+		self.input_lanes.lock().await.clear();
 		let mut sessions = self.sessions.lock().await;
 		let changes: Vec<_> = sessions.drain().flat_map(|(id, session)| lifecycle_changes(&id, &session.visible, &HashMap::new())).collect();
 		drop(sessions);
 		run_lifecycle(changes).await;
-		self.devices.reset_all().await;
 	}
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use super::*;
 
-	fn device() -> DeviceInfo {
+	pub(crate) fn device() -> DeviceInfo {
 		DeviceInfo {
 			id: "sd-1".to_owned(),
 			name: "Ajazz AKP05E_552A".to_owned(),
@@ -917,6 +1033,147 @@ mod tests {
 			encoders: 4,
 			startup_image: None,
 		}
+	}
+
+	pub(crate) fn fixture(store: Store) -> (Core, mpsc::UnboundedReceiver<UiEvent>) {
+		let (ui, rx) = mpsc::unbounded_channel();
+		let (events, _) = mpsc::unbounded_channel();
+		let info = device();
+		let mut profile = Profile::for_device(&info);
+		profile.keys.fill(Some(ActionInstance::new(ActionKind::RunCommand)));
+		profile.sliders.fill(Some(ActionInstance::new(ActionKind::SystemMonitor)));
+		let session = Session {
+			generation: Arc::new(()),
+			info,
+			profile_id: DEFAULT_PROFILE.into(),
+			profile,
+			pressed: HashSet::new(),
+			visible: HashMap::new(),
+			flashes: HashMap::new(),
+			images: HashMap::new(),
+		};
+		(
+			Core {
+				store,
+				renderer: Renderer::default(),
+				devices: DeviceManager::new(events),
+				sessions: Arc::new(Mutex::new(HashMap::from([("sd-1".into(), session)]))),
+				settings: Arc::default(),
+				ui,
+				flash_generation: Arc::default(),
+				applications: Arc::default(),
+				application_profiles: Arc::default(),
+				previous_profiles: Arc::default(),
+				input_lanes: Arc::default(),
+			},
+			rx,
+		)
+	}
+
+	#[tokio::test]
+	async fn one_slot_refresh_reuses_every_other_image() {
+		let directory = tempfile::tempdir().unwrap();
+		let (core, mut events) = fixture(Store::new(directory.path()));
+		core.refresh("sd-1", None).await;
+		let UiEvent::Device(before) = events.recv().await.unwrap() else { panic!("expected snapshot") };
+		core.refresh("sd-1", Some((Controller::Keypad, 2))).await;
+		let UiEvent::Device(after) = events.recv().await.unwrap() else { panic!("expected snapshot") };
+		for (index, (before, after)) in before.keys.iter().zip(&after.keys).enumerate() {
+			assert_eq!(Arc::ptr_eq(before, after), index != 2, "key {index}");
+		}
+		assert!(before.sliders.iter().zip(&after.sliders).all(|(before, after)| Arc::ptr_eq(before, after)));
+		for only in [None, Some((Controller::Keypad, 2))] {
+			let start = std::time::Instant::now();
+			for _ in 0..50 {
+				core.refresh("sd-1", only).await;
+			}
+			eprintln!("refresh {only:?}: {:?} for 50 updates", start.elapsed());
+		}
+	}
+
+	#[test]
+	fn completed_actions_preserve_concurrent_title_and_settings_edits() {
+		let before = ActionInstance::new(ActionKind::Toggle);
+		let mut after = before.clone();
+		after.current_state = 1;
+		let mut current = before.clone();
+		current.states[0].text = "New title".into();
+		assert!(merge_action_state(&before, &after, &mut current));
+		assert_eq!(current.states[0].text, "New title");
+		assert_eq!(current.current_state, 1);
+		current = before.clone();
+		current.settings = serde_json::json!({ "changed": true });
+		assert!(!merge_action_state(&before, &after, &mut current));
+		assert_eq!(current.current_state, 0);
+	}
+
+	#[tokio::test]
+	async fn runtime_title_updates_do_not_write_profiles_but_inspector_edits_do() {
+		let directory = tempfile::tempdir().unwrap();
+		let (core, _events) = fixture(Store::new(directory.path()));
+		let mut sessions = core.sessions.lock().await;
+		Core::sync_lifecycle(sessions.get_mut("sd-1").unwrap());
+		drop(sessions);
+		core.handle_host_command(HostCommand::SetTitle {
+			context: "sd-1.Default.Keypad.0.0".into(),
+			title: Some("Live value".into()),
+			state: None,
+		})
+		.await;
+		assert!(!directory.path().join("profiles/sd-1/Default.json").exists());
+		core.set_settings("sd-1", Controller::Keypad, 0, 0, serde_json::json!({ "show": true })).await;
+		assert_eq!(
+			core.store.load_profile(&device(), DEFAULT_PROFILE).unwrap().keys[0].as_ref().unwrap().settings,
+			serde_json::json!({ "show": true })
+		);
+	}
+
+	#[tokio::test]
+	async fn switching_profiles_rejects_queued_inputs_from_the_previous_profile() {
+		let directory = tempfile::tempdir().unwrap();
+		let (core, _events) = fixture(Store::new(directory.path()));
+		let old_generation = core.sessions.lock().await["sd-1"].generation.clone();
+		core.select_profile("sd-1", "Other").await;
+		core.handle_input("sd-1", Event::ButtonDown(0), &old_generation).await;
+		let sessions = core.sessions.lock().await;
+		let session = &sessions["sd-1"];
+		assert!(!session.pressed.contains(&(Controller::Keypad, 0)));
+		let generation = session.generation.clone();
+		drop(sessions);
+		core.handle_input("sd-1", Event::ButtonDown(0), &generation).await;
+		assert!(core.sessions.lock().await["sd-1"].pressed.contains(&(Controller::Keypad, 0)));
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn slow_multi_action_does_not_block_other_keys() {
+		let directory = tempfile::tempdir().unwrap();
+		let (core, mut events) = fixture(Store::new(directory.path()));
+		let mut sessions = core.sessions.lock().await;
+		let session = sessions.get_mut("sd-1").unwrap();
+		let mut multi = ActionInstance::new(ActionKind::Multi);
+		multi.children = vec![ActionInstance::new(ActionKind::RunCommand); 3];
+		session.profile.keys[0] = Some(multi);
+		let mut toggle = ActionInstance::new(ActionKind::Toggle);
+		toggle.children = vec![ActionInstance::new(ActionKind::RunCommand); 2];
+		session.profile.keys[1] = Some(toggle);
+		drop(sessions);
+		for event in [Event::ButtonDown(0), Event::ButtonDown(1), Event::ButtonUp(1)] {
+			core.handle_device_event(DeviceEvent::Input("sd-1".into(), event)).await;
+		}
+		let mut completed = false;
+		for _ in 0..20 {
+			tokio::task::yield_now().await;
+			while let Ok(event) = events.try_recv() {
+				if let UiEvent::Device(snapshot) = event {
+					completed |= snapshot.profile.keys[1].as_ref().unwrap().current_state == 1;
+				}
+			}
+			if completed {
+				break;
+			}
+		}
+		assert!(completed, "the second key must complete while the first key waits between multi-action steps");
+		core.input_lanes.lock().await.clear();
 	}
 
 	#[test]

@@ -13,6 +13,7 @@ use gpui::{
 	anchored, deferred, div, img, prelude::*, px, rgb, AnyElement, Context, Entity, FontWeight, Hsla, ImageSource, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
 	RenderImage, SharedString, Styled, Window,
 };
+use gpui_component::input::{Input, InputState};
 use image::RgbaImage;
 
 const KEY_SIZE: f32 = 112.0;
@@ -94,6 +95,14 @@ struct ContextMenu {
 	slot: u8,
 }
 
+struct UndoSlot {
+	device: String,
+	profile: String,
+	controller: Controller,
+	position: u8,
+	instance: Option<ActionInstance>,
+}
+
 pub struct Workspace {
 	core: Core,
 	runtime: tokio::runtime::Handle,
@@ -114,6 +123,10 @@ pub struct Workspace {
 	discord_settings: serde_json::Value,
 	applications: Vec<String>,
 	application_profiles: ApplicationProfiles,
+	search: Option<Entity<InputState>>,
+	search_subscription: Option<gpui::Subscription>,
+	undo: Option<UndoSlot>,
+	editing: bool,
 }
 
 /// The secondary screen shown over the workspace.
@@ -158,6 +171,10 @@ impl Workspace {
 			discord_settings: serde_json::Value::Null,
 			applications: Vec::new(),
 			application_profiles: ApplicationProfiles::new(),
+			search: None,
+			search_subscription: None,
+			undo: None,
+			editing: false,
 		}
 	}
 
@@ -225,9 +242,25 @@ impl Workspace {
 	pub fn apply(&mut self, event: UiEvent, cx: &mut Context<Self>) {
 		match event {
 			UiEvent::Device(snapshot) => {
+				let previous = self.devices.iter().find(|device| device.snapshot.info.id == snapshot.info.id);
+				let reuse = |images: &[Arc<RgbaImage>], old: Option<&DeviceView>, controller: Controller| {
+					images
+						.iter()
+						.enumerate()
+						.map(|(index, image)| {
+							old.and_then(|view| match controller {
+								Controller::Keypad => view.snapshot.keys.get(index).zip(view.keys.get(index)),
+								Controller::Encoder => view.snapshot.sliders.get(index).zip(view.sliders.get(index)),
+							})
+							.filter(|(source, _)| Arc::ptr_eq(source, image))
+							.map(|(_, rendered)| rendered.clone())
+							.unwrap_or_else(|| to_render_image(image))
+						})
+						.collect()
+				};
 				let view = DeviceView {
-					keys: snapshot.keys.iter().map(|image| to_render_image(image)).collect(),
-					sliders: snapshot.sliders.iter().map(|image| to_render_image(image)).collect(),
+					keys: reuse(&snapshot.keys, previous, Controller::Keypad),
+					sliders: reuse(&snapshot.sliders, previous, Controller::Encoder),
 					snapshot: *snapshot,
 				};
 				let id = view.snapshot.info.id.clone();
@@ -312,8 +345,32 @@ impl Workspace {
 			cx.notify();
 			return;
 		}
+		self.remember_slot(controller, position);
+		self.editing = true;
 		self.selected_slot = Some((controller, position));
 		self.command(move |core, device| async move { core.create_instance(&device, controller, position, kind).await });
+	}
+
+	fn remember_slot(&mut self, controller: Controller, position: u8) {
+		self.undo = self.device().and_then(|device| {
+			let instance = device.snapshot.profile.slots(controller).get(usize::from(position))?.clone();
+			Some(UndoSlot {
+				device: device.snapshot.info.id.clone(),
+				profile: device.snapshot.profile_id.clone(),
+				controller,
+				position,
+				instance,
+			})
+		});
+	}
+
+	fn undo_slot(&mut self, cx: &mut Context<Self>) {
+		if let Some(undo) = self.undo.take() {
+			let core = self.core.clone();
+			self.runtime
+				.spawn(async move { core.restore_instance(&undo.device, &undo.profile, undo.controller, undo.position, undo.instance).await });
+			cx.notify();
+		}
 	}
 
 	fn drop_slot(&mut self, from: DragSlot, controller: Controller, position: u8, cx: &mut Context<Self>) {
@@ -334,6 +391,8 @@ impl Workspace {
 		let id = SharedString::from(format!("{controller:?}-{position}"));
 		let slot = div()
 			.id(id)
+			.tab_index(0)
+			.focus(|style| style.border_color(rgb(colour::ACCENT)))
 			.w(px(width))
 			.h(px(height))
 			.overflow_hidden()
@@ -348,8 +407,22 @@ impl Workspace {
 			.on_drop(cx.listener(move |this, payload: &DragSlot, _, cx| this.drop_slot(*payload, controller, position, cx)))
 			.on_click(cx.listener(move |this, _, _, cx| {
 				this.selected_slot = Some((controller, position));
+				this.selected_child = None;
+				this.editing = configured;
+				this.filter = controller;
 				this.menu = None;
 				cx.notify();
+			}))
+			.on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+				if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+					this.selected_slot = Some((controller, position));
+					this.selected_child = None;
+					this.editing = configured;
+					this.filter = controller;
+					this.menu = None;
+					cx.stop_propagation();
+					cx.notify();
+				}
 			}))
 			.on_mouse_down(
 				MouseButton::Right,
@@ -377,8 +450,24 @@ impl Workspace {
 				.flex_col()
 				.items_center()
 				.gap_2()
-				.child(div().text_xl().child("No devices detected"))
-				.child(div().text_color(rgb(colour::muted())).child("Connect an Ajazz AKP05E_552A over USB"))
+				.child(div().text_xl().child(if self.settings.disabledevices { "Devices are paused" } else { "Connect your Ajazz device" }))
+				.child(div().text_color(rgb(colour::muted())).child(if self.settings.disabledevices {
+					"Enable devices to reconnect and use your profiles."
+				} else {
+					"Connect your device over USB, then choose Find devices."
+				}))
+				.child(
+					chip("find-devices", if self.settings.disabledevices { "Enable devices" } else { "Find devices" }, true).on_click(cx.listener(|this, _, _, _| {
+						let core = this.core.clone();
+						if this.settings.disabledevices {
+							let mut settings = this.settings.clone();
+							settings.disabledevices = false;
+							this.runtime.spawn(async move { core.save_settings(settings).await });
+						} else {
+							this.runtime.spawn(async move { core.rescan_devices().await });
+						}
+					})),
+				)
 				.into_any_element();
 		};
 		let info = &device.snapshot.info;
@@ -430,7 +519,14 @@ impl Workspace {
 			.into_any_element()
 	}
 
-	fn render_library(&self, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		if self.search.is_none() {
+			let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search actions…"));
+			self.search_subscription = Some(cx.subscribe(&search, |_, _, _: &gpui_component::input::InputEvent, cx| cx.notify()));
+			self.search = Some(search);
+		}
+		let search = self.search.as_ref().expect("search is initialized");
+		let query = search.read(cx).value().to_lowercase();
 		let tab = |label: &'static str, controller: Controller, cx: &mut Context<Self>| {
 			let active = self.filter == controller;
 			div()
@@ -460,6 +556,7 @@ impl Workspace {
 			let kinds: Vec<ActionKind> = ActionKind::ALL
 				.into_iter()
 				.filter(|kind| kind.uuid().starts_with(prefix) && kind.controllers().contains(&filter))
+				.filter(|kind| query.is_empty() || kind.name().to_lowercase().contains(&query) || kind.tooltip().to_lowercase().contains(&query))
 				.collect();
 			(!kinds.is_empty()).then_some((title, kinds))
 		});
@@ -468,6 +565,13 @@ impl Workspace {
 			.flex_col()
 			.gap_2()
 			.child(div().text_xs().text_color(rgb(colour::muted())).child("ACTIONS"))
+			.child(Input::new(search))
+			.child(
+				div()
+					.text_xs()
+					.text_color(rgb(colour::muted()))
+					.child("Select a slot, then click an action to add it. You can also drag actions onto the device."),
+			)
 			.child(
 				div()
 					.flex()
@@ -488,15 +592,18 @@ impl Workspace {
 						.child(title)
 						.into_any_element(),
 				)
-				.chain(kinds.into_iter().map(library_item))
+				.chain(kinds.into_iter().map(|kind| library_item(kind, cx)))
+				.collect::<Vec<_>>()
 			}))
 	}
 }
 
 /// A draggable action in the library.
-fn library_item(kind: ActionKind) -> AnyElement {
+fn library_item(kind: ActionKind, cx: &mut Context<Workspace>) -> AnyElement {
 	div()
 		.id(SharedString::from(kind.name()))
+		.tab_index(0)
+		.focus(|style| style.border_1().border_color(rgb(colour::ACCENT)))
 		.flex()
 		.flex_col()
 		.px_3()
@@ -507,6 +614,22 @@ fn library_item(kind: ActionKind) -> AnyElement {
 		.child(div().text_sm().child(kind.name()))
 		.child(div().text_xs().text_color(rgb(colour::muted())).child(kind.tooltip()))
 		.on_drag(DragAction(kind), move |_, _, _, cx| cx.new(|_| DragPreview(kind.name().into())))
+		.on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+			if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+				if let Some((controller, position)) = this.selected_slot {
+					this.drop_action(kind, controller, position, cx);
+				}
+				cx.stop_propagation();
+			}
+		}))
+		.on_click(cx.listener(move |this, _, _, cx| {
+			if let Some((controller, position)) = this.selected_slot {
+				this.drop_action(kind, controller, position, cx);
+			} else {
+				this.error = Some("Select a button or touch zone on your device first.".into());
+				cx.notify();
+			}
+		}))
 		.into_any_element()
 }
 
@@ -546,6 +669,7 @@ impl Workspace {
 
 	/// Edit a child of the selected Multi/Toggle slot (`Some(n + 1)`), or the slot itself (`None`).
 	pub fn select_child(&mut self, index: Option<u16>, cx: &mut Context<Self>) {
+		self.editing = true;
 		self.selected_child = match (index, self.selected_slot) {
 			(Some(index), Some((controller, position))) => Some((controller, position, index)),
 			_ => None,
@@ -598,7 +722,7 @@ impl Workspace {
 			self.inspector = Some(cx.new(|cx| Inspector::new(target, &instance, profiles, discord, core, runtime, workspace, window, cx)));
 		}
 		let inspector = self.inspector.clone()?;
-		Some(div().w(px(KEY_SIZE * 5.0 + KEY_GAP * 4.0 + 48.0)).max_h(px(360.0)).flex().child(inspector).into_any_element())
+		Some(div().w_full().flex().child(inspector).into_any_element())
 	}
 
 	fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -623,6 +747,7 @@ impl Workspace {
 			.child(menu_item("menu-edit", "Edit", configured).on_click(cx.listener(move |this, _, _, cx| {
 				this.menu = None;
 				this.selected_child = None;
+				this.editing = true;
 				this.selected_slot = Some((controller, position));
 				cx.notify();
 			})))
@@ -637,6 +762,7 @@ impl Workspace {
 				this.menu = None;
 				// The copied action must support this slot's controller.
 				if let Some(instance) = this.clipboard.clone().filter(|copied| copied.kind.controllers().contains(&controller)) {
+					this.remember_slot(controller, position);
 					this.selected_slot = Some((controller, position));
 					this.command(move |core, device| async move { core.paste_instance(&device, controller, position, instance).await });
 				}
@@ -649,6 +775,7 @@ impl Workspace {
 					return;
 				}
 				this.selected_slot = None;
+				this.remember_slot(controller, position);
 				this.command(move |core, device| async move { core.remove_instance(&device, controller, position).await });
 				cx.notify();
 			})));
@@ -657,37 +784,34 @@ impl Workspace {
 	}
 }
 
-fn list_item(id: SharedString, label: String, active: bool) -> gpui::Stateful<gpui::Div> {
-	div()
-		.id(id)
-		.px_3()
-		.py_1()
-		.rounded_md()
-		.text_sm()
-		.cursor_pointer()
-		.when(active, |this| this.bg(rgb(colour::raised())).font_weight(FontWeight::SEMIBOLD))
-		.text_color(rgb(if active { colour::text() } else { colour::muted() }))
-		.hover(|this| this.bg(rgb(colour::raised())))
-		.child(label)
+fn list_item(id: SharedString, label: String, active: bool) -> gpui_component::button::Button {
+	chip(id, label, active).w_full().justify_start()
 }
 
-fn menu_item(id: &'static str, label: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
-	div()
-		.id(id)
-		.px_3()
-		.py_1()
-		.rounded_sm()
-		.text_sm()
-		.text_color(rgb(if enabled { colour::text() } else { colour::muted() }))
-		.when(enabled, |this| this.cursor_pointer().hover(|this| this.bg(rgb(colour::border()))))
-		.child(label)
+fn menu_item(id: &'static str, label: &'static str, enabled: bool) -> gpui_component::button::Button {
+	use gpui_component::Disableable as _;
+	chip(id, label, false).w_full().justify_start().disabled(!enabled)
 }
 
 impl Render for Workspace {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let title = self.device().map(|device| device.snapshot.info.name.clone()).unwrap_or_else(|| "PixelDeck".to_owned());
 		let error = self.error.clone();
+		let inspector = self.render_inspector(window, cx);
 		div()
+			.id("workspace")
+			.tab_group()
+			.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+				if event.keystroke.key == "escape" {
+					if this.panel.is_some() {
+						this.close_panel(cx);
+					} else {
+						this.menu = None;
+						cx.notify();
+					}
+					cx.stop_propagation();
+				}
+			}))
 			.size_full()
 			.flex()
 			.flex_col()
@@ -708,6 +832,9 @@ impl Render for Workspace {
 							.flex()
 							.items_center()
 							.gap_2()
+							.when(self.undo.is_some(), |this| {
+								this.child(chip("undo-slot", "Restore previous action", false).on_click(cx.listener(|this, _, _, cx| this.undo_slot(cx))))
+							})
 							.child(div().text_xs().text_color(rgb(colour::muted())).child(format!("Brightness {}%", self.settings.brightness)))
 							.when(self.device().is_some(), |this| {
 								this.child(chip("toolbar-profiles", "Profiles", false).on_click(cx.listener(|this, _, window, cx| this.open_panel(PanelRequest::Profiles, window, cx))))
@@ -739,17 +866,7 @@ impl Render for Workspace {
 					.flex_1()
 					.flex()
 					.min_h_0()
-					.child(
-						div()
-							.flex_1()
-							.flex()
-							.flex_col()
-							.items_center()
-							.justify_center()
-							.gap_6()
-							.child(self.render_device(cx))
-							.children(self.render_inspector(window, cx)),
-					)
+					.child(div().flex_1().flex().flex_col().items_center().justify_center().gap_6().child(self.render_device(cx)))
 					.child(
 						div()
 							.id("sidebar")
@@ -764,7 +881,29 @@ impl Render for Workspace {
 							.border_l_1()
 							.border_color(rgb(colour::border()))
 							.child(self.render_selectors(cx))
-							.child(self.render_library(cx)),
+							.child(
+								div()
+									.flex()
+									.gap_2()
+									.child(chip("sidebar-actions", "Actions", !self.editing).on_click(cx.listener(|this, _, _, cx| {
+										this.editing = false;
+										cx.notify();
+									})))
+									.child(chip("sidebar-edit", "Edit selected", self.editing).on_click(cx.listener(|this, _, _, cx| {
+										this.editing = true;
+										cx.notify();
+									}))),
+							)
+							.when(!self.editing, |this| this.child(self.render_library(window, cx)))
+							.when(self.editing, |this| this.children(inspector))
+							.when(self.editing && self.inspected().is_none(), |this| {
+								this.child(
+									div()
+										.text_sm()
+										.text_color(rgb(colour::muted()))
+										.child("Select a configured button or touch zone to edit it. To add an action, open Actions."),
+								)
+							}),
 					),
 			)
 			.children(self.render_menu(cx))
@@ -794,4 +933,71 @@ impl Render for Workspace {
 /// Smallest window that fits the device row/strip plus the sidebar: `max(columns, encoders) * 132 + 392`.
 pub fn minimum_width(columns: u8, encoders: u8) -> f32 {
 	f32::from(columns.max(encoders)) * 132.0 + 392.0
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use gpui::TestAppContext;
+
+	#[gpui::test]
+	fn workspace_checks_drops_moves_and_context_menu(cx: &mut TestAppContext) {
+		let directory = tempfile::tempdir().unwrap();
+		let (core, _) = crate::core::tests::fixture(crate::store::Store::new(directory.path()));
+		let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+		let workspace = cx.new(|_| Workspace::new(core, runtime.handle().clone()));
+		workspace.update(cx, |workspace, cx| {
+			workspace.drop_action(ActionKind::RunCommand, Controller::Encoder, 0, cx);
+			assert_eq!(workspace.selected_slot, Some((Controller::Encoder, 0)));
+			assert!(workspace.editing);
+			workspace.selected_slot = None;
+			workspace.drop_action(ActionKind::SystemMonitor, Controller::Keypad, 0, cx);
+			assert!(workspace.error.as_ref().unwrap().contains("cannot be placed"));
+			assert_eq!(workspace.selected_slot, None);
+			workspace.drop_slot(
+				DragSlot {
+					controller: Controller::Keypad,
+					position: 1,
+				},
+				Controller::Encoder,
+				0,
+				cx,
+			);
+			assert!(workspace.error.as_ref().unwrap().contains("same type"));
+			workspace.drop_slot(
+				DragSlot {
+					controller: Controller::Keypad,
+					position: 1,
+				},
+				Controller::Keypad,
+				0,
+				cx,
+			);
+			assert_eq!(workspace.selected_slot, Some((Controller::Keypad, 0)));
+			assert!(workspace.render_menu(cx).is_none());
+			let info = crate::core::tests::device();
+			let profile = crate::model::Profile::for_device(&info);
+			workspace.selected_device = Some(info.id.clone());
+			workspace.devices.push(DeviceView {
+				snapshot: Snapshot {
+					info,
+					profile_id: "Default".into(),
+					profiles: vec!["Default".into()],
+					profile,
+					keys: vec![],
+					sliders: vec![],
+				},
+				keys: vec![],
+				sliders: vec![],
+			});
+			workspace.menu = Some(ContextMenu {
+				position: gpui::point(px(10000.0), px(10000.0)),
+				controller: Controller::Keypad,
+				slot: 0,
+			});
+			assert!(workspace.render_menu(cx).is_some(), "menu must build at the click position and delegate clamping to anchored");
+		});
+		assert_eq!(minimum_width(5, 4), 1052.0);
+		assert_eq!(minimum_width(3, 4), 920.0);
+	}
 }

@@ -36,13 +36,37 @@ fn init_logging(store: &Store) {
 		.build();
 	let mut loggers: Vec<Box<dyn simplelog::SharedLogger>> = vec![simplelog::TermLogger::new(level, config.clone(), simplelog::TerminalMode::Mixed, simplelog::ColorChoice::Auto)];
 	let log_dir = store.log_dir();
-	if std::fs::create_dir_all(&log_dir).is_ok()
-		&& let Ok(file) = std::fs::File::create(log_dir.join("pixeldeck-native.log"))
-	{
-		loggers.push(simplelog::WriteLogger::new(level, config, file));
+	match open_log(&log_dir) {
+		Ok(file) => loggers.push(simplelog::WriteLogger::new(level, config, file)),
+		Err(error) => eprintln!("Failed to open log file: {error}"),
 	}
 	let _ = simplelog::CombinedLogger::init(loggers);
 	std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+}
+
+fn open_log(directory: &std::path::Path) -> std::io::Result<std::fs::File> {
+	use std::{fs, io};
+	fs::create_dir_all(directory)?;
+	let path = directory.join("pixeldeck-native.log");
+	for index in (1..=5).rev() {
+		let target = directory.join(format!("pixeldeck-native.log.{index}"));
+		if index == 5 {
+			match fs::remove_file(&target) {
+				Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+				_ => {}
+			}
+		}
+		let source = if index == 1 {
+			path.clone()
+		} else {
+			directory.join(format!("pixeldeck-native.log.{}", index - 1))
+		};
+		match fs::rename(source, target) {
+			Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+			_ => {}
+		}
+	}
+	fs::File::create(path)
 }
 
 /// Start a fresh copy of the app and quit this one.
@@ -123,14 +147,37 @@ fn hardware_check(runtime: &tokio::runtime::Runtime) -> anyhow::Result<()> {
 			}
 		}
 		let count = images.len();
+		let probe = images.first().map(|slot| SlotImage {
+			controller: slot.controller,
+			position: slot.position,
+			image: slot.image.clone(),
+		});
+		let started = std::time::Instant::now();
 		devices.push_images(&info.id, images).await?;
+		log::info!("Hardware check: encoded and committed {count} slots in {:?}", started.elapsed());
+		if let Some(probe) = probe {
+			let started = std::time::Instant::now();
+			for _ in 0..10 {
+				devices
+					.push_images(
+						&info.id,
+						vec![SlotImage {
+							controller: probe.controller,
+							position: probe.position,
+							image: probe.image.clone(),
+						}],
+					)
+					.await?;
+			}
+			log::info!("Hardware check: cached single-slot encode and commit averaged {:?} over 10 writes", started.elapsed() / 10);
+		}
 		log::info!(
 			"Hardware check: uploaded and flushed {count} images (keys K1-K{}, zones Z1-Z{}); showing them for 30 seconds",
 			info.key_count(),
 			info.encoders
 		);
 		tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-		devices.reset_all().await;
+		devices.shutdown().await?;
 		log::info!("Hardware check passed");
 		Ok(())
 	})
@@ -228,4 +275,25 @@ fn main() -> anyhow::Result<()> {
 
 	runtime.shutdown_timeout(std::time::Duration::from_secs(2));
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	#[test]
+	fn logging_keeps_five_previous_sessions() {
+		use std::{fs, io::Write as _};
+		let directory = tempfile::tempdir().unwrap();
+		for session in 0..8 {
+			let mut file = super::open_log(directory.path()).unwrap();
+			write!(file, "session {session}").unwrap();
+		}
+		assert_eq!(fs::read_to_string(directory.path().join("pixeldeck-native.log")).unwrap(), "session 7");
+		for index in 1..=5 {
+			assert_eq!(
+				fs::read_to_string(directory.path().join(format!("pixeldeck-native.log.{index}"))).unwrap(),
+				format!("session {}", 7 - index)
+			);
+		}
+		assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 6);
+	}
 }

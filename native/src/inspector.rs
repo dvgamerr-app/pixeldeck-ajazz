@@ -7,7 +7,7 @@ use crate::model::{ActionInstance, ActionKind, ActionState, Alignment, Controlle
 use crate::ui::{colour, DragAction, Workspace};
 
 use base64::Engine as _;
-use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, WeakEntity, Window};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, WeakEntity, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::switch::Switch;
@@ -525,19 +525,8 @@ fn chips(options: Vec<(Value, &'static str, bool)>, key: &'static str, cx: &mut 
 		.into_any_element()
 }
 
-fn chip(id: SharedString, label: impl Into<SharedString>, active: bool) -> gpui::Stateful<gpui::Div> {
-	div()
-		.id(id)
-		.px_2()
-		.py_1()
-		.rounded_md()
-		.text_xs()
-		.cursor_pointer()
-		.border_1()
-		.border_color(rgb(if active { colour::ACCENT } else { colour::border() }))
-		.when(active, |this| this.bg(Hsla::from(rgb(colour::ACCENT)).opacity(0.2)))
-		.hover(|this| this.bg(rgb(colour::raised())))
-		.child(label.into())
+fn chip(id: SharedString, label: impl Into<SharedString>, active: bool) -> gpui_component::button::Button {
+	crate::panels::chip(id, label, active)
 }
 
 /// A chosen image as a data URL: fitted into a 288 px square (port of `resizeImage`); GIF and SVG kept as-is.
@@ -593,7 +582,15 @@ impl Render for Inspector {
 			.overflow_y_scroll()
 			.child(header)
 			.children(self.render_discord(cx))
-			.when(self.target.index == 0, |this| this.child(self.render_appearance(cx)))
+			.when(kind != ActionKind::Toggle || self.target.index > 0, |this| this.child(self.render_appearance(cx)))
+			.when(kind == ActionKind::Toggle && self.target.index == 0, |this| {
+				this.child(
+					div()
+						.text_xs()
+						.text_color(rgb(colour::muted()))
+						.child("The key shows its active child. Select a child below to edit its appearance."),
+				)
+			})
 			.when(kind.has_children(), |this| this.child(self.render_children(cx)))
 			.when(!fields.is_empty(), |this| {
 				this.child(div().text_xs().text_color(rgb(colour::muted())).child("SETTINGS")).children(field_elements)

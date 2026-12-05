@@ -113,6 +113,7 @@ impl Store {
 	}
 
 	pub fn rename_profile(&self, device_id: &str, from: &str, to: &str) -> anyhow::Result<()> {
+		validate_new_profile_id(to)?;
 		let target = self.profile_path(device_id, to)?;
 		if target.exists() {
 			bail!("a profile named {to} already exists");
@@ -192,6 +193,15 @@ impl Store {
 /// A profile id is one or more `/`-separated names; none may escape the device directory.
 pub fn validate_profile_id(id: &str) -> anyhow::Result<()> {
 	id.split('/').try_for_each(validate_segment)
+}
+
+/// New names cannot contain the separator used by action contexts.
+pub fn validate_new_profile_id(id: &str) -> anyhow::Result<()> {
+	validate_profile_id(id)?;
+	if id.contains('.') {
+		bail!("profile names cannot contain '.'");
+	}
+	Ok(())
 }
 
 fn validate_segment(segment: &str) -> anyhow::Result<()> {
@@ -347,5 +357,17 @@ mod tests {
 			assert!(validate_profile_id(id).is_err(), "{id:?} must be rejected");
 		}
 		assert!(validate_profile_id("Folder/Name").is_ok());
+	}
+
+	#[test]
+	fn new_profiles_reject_dots_without_rejecting_plugin_names() {
+		for name in ["Work.v2", "Work.v2/Main", "Work/Main.v2"] {
+			assert!(validate_new_profile_id(name).is_err(), "{name}");
+		}
+		assert!(validate_new_profile_id("Work/Main").is_ok());
+		let directory = tempfile::tempdir().unwrap();
+		let store = Store::new(directory.path());
+		store.save_global_settings("me.amankhanna.oadiscord", &serde_json::json!({})).unwrap();
+		assert!(store.rename_profile("sd-123", DEFAULT_PROFILE, "Work.v2").is_err());
 	}
 }

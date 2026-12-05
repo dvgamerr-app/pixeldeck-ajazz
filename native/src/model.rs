@@ -470,6 +470,14 @@ impl ActionInstance {
 		self.states.get(usize::from(self.current_state))
 	}
 
+	pub fn visual(&self) -> &Self {
+		if self.kind == ActionKind::Toggle {
+			self.children.get(usize::from(self.current_state)).unwrap_or(self)
+		} else {
+			self
+		}
+	}
+
 	/// The flip every two-state action gets on key up unless it manages its own state.
 	pub fn advance_automatic_state(&mut self) {
 		if self.states.len() == 2 && !self.kind.disable_automatic_states() {
@@ -544,6 +552,11 @@ mod tests {
 		let mut toggle = ActionInstance::new(ActionKind::Toggle);
 		toggle.advance_automatic_state();
 		assert_eq!(toggle.current_state, 0, "Toggle advances its own state");
+		for kind in [ActionKind::RunCommand, ActionKind::SwitchProfile, ActionKind::SystemVolume] {
+			toggle.children.push(ActionInstance::new(kind));
+		}
+		toggle.current_state = 2;
+		assert_eq!(toggle.visual().kind, ActionKind::SystemVolume);
 	}
 
 	#[test]
