@@ -1,7 +1,0 @@
-# Transitive advisories from Tauri's Linux GTK stack.
-[[IgnoredVulns]]
-id = "RUSTSEC-2024-0429"
-reason = "GLib iterator fix backported in vendor/glib for the GTK 3 line"
-[[IgnoredVulns]]
-id = "RUSTSEC-2024-0370"
-reason = "proc-macro-error via gtk3 bindings (Tauri Linux)"
