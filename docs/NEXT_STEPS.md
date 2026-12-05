@@ -3,39 +3,39 @@
 สำรวจเมื่อ 2026-12-05 บน branch `feat/gpui-native`
 
 สถานะตอนนี้: Phase 0–6 ใน [GPUI_PORT_PLAN.md](GPUI_PORT_PLAN.md) เสร็จครบ
-`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (native 91 ผ่าน, ajazz-sdk 18 ผ่าน) ผ่านทั้งหมด
+`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (native 100 ผ่าน, ajazz-sdk 19 ผ่าน / async 20 ผ่าน) ผ่านทั้งหมด
 
 ## P0: ทำก่อน
 
 | # | งาน | เหตุผล / ที่มา |
 |---|---|---|
 | 0.1 | Commit และเปิด PR ของ native port | `native/`, `lib/`, `Cargo.toml`, `Cargo.lock`, `docs/GPUI_PORT_PLAN.md`, `scripts/package-native.ps1`, `.github/workflows/native.yml` ยังเป็น untracked และไฟล์ Tauri/Svelte ที่ลบไปยังไม่ได้ commit งานทั้งหมดจึงยังอยู่แค่ใน working tree ควรแยกเป็น stack 2–3 PR เช่น (1) เพิ่ม `lib/ajazz-sdk` + `native/` (2) ลบ Tauri/Svelte/Bun/Playwright/plugins (3) CI, release, README, CLAUDE.md |
-| 0.2 | จัดการ worktree ค้าง | `git worktree list` มี `E:/.codex-pr-quality-rollout/worktrees/dvgamerr--pixeldeck-ajazz` บน branch `ci/central-quality-4` ควรเช็คว่า branch นั้น push/merge แล้วหรือยัง จากนั้นค่อย `git worktree remove` + `git worktree prune` |
+| 0.2 | จัดการ worktree ค้าง | เสร็จ: worktree สะอาด ไม่มี diff หรือ commit ที่ยังไม่อยู่บน remote; ลบ worktree แล้วและคง branch ไว้ |
 | 0.3 | ทดสอบ release workflow จริงหนึ่งครั้ง | `release.yml` ยังไม่เคยรันกับ native build ควร push tag ทดสอบ (เช่น `v0.1.0-rc`, ต้องแก้ pattern ของ tag ให้รับ pre-release ด้วย) เพื่อยืนยันว่า runner หา `fxc.exe` เจอ และ NSIS ติดตั้งได้ |
 
 ## P1: คุณภาพและความน่าเชื่อถือ
 
 | # | งาน | รายละเอียด |
 |---|---|---|
-| 1.1 | Log ไม่ถูกเขียนทับ | `main.rs` ใช้ `File::create("pixeldeck-native.log")` ทุกครั้งที่เปิดแอป log ของรอบที่ crash จะหายเมื่อเปิดใหม่ ควรเก็บไฟล์เก่าไว้ 3–5 ไฟล์ (rename เป็น `.1`, `.2`, … ก่อนสร้างไฟล์ใหม่) |
-| 1.2 | "Disable devices" มีผลทันที | ตอนนี้มีผลเฉพาะการเชื่อมต่อใหม่ (ระบุใน PORTING.md) เมื่อเปิดสวิตช์ควรตัดการเชื่อมต่อเครื่องที่ต่ออยู่ด้วย (`DeviceManager` ปิด loop แล้วส่ง `Disconnected`) |
-| 1.3 | ตั้งค่า Language ใช้ได้จริง | `panels.rs` มีให้เลือกแค่ English ทางเลือกคือเพิ่มภาษาไทย (ตาราง string แบบง่าย) หรือซ่อนตัวเลือกนี้ไปก่อน |
-| 1.4 | ห้ามใช้ `.` ในชื่อ profile | context string คือ `device.profile.controller.position.index` ชื่อ profile ที่มี `.` ทำให้ Profile Pagination อ่าน profile ผิด (Preserved quirk) เพิ่มเงื่อนไขใน `validate_segment` ของ `store.rs` แล้วแสดงข้อความ error ใน UI |
-| 1.5 | CI: clippy ของ `ajazz-sdk` | `native.yml` ตรวจ fmt ของ sdk แล้ว แต่ยังไม่ได้รัน clippy ของ sdk |
-| 1.6 | Release: รัน test ก่อน build | `release.yml` build installer ทันทีโดยไม่รัน test ควรเรียกใช้ job `check` ซ้ำ หรือเพิ่ม step `cargo test` |
-| 1.7 | Version เดียวกันทุกที่ | `native/Cargo.toml` เป็น `0.1.0` ส่วน installer ใช้ค่าจาก tag ควรให้ `package-native.ps1` ตรวจว่า tag ตรงกับ `Cargo.toml` หรือเขียนค่าเข้าไปให้ตรงกัน และแสดงเวอร์ชันในหน้า Settings |
+| 1.1 | Log ไม่ถูกเขียนทับ | เสร็จ: หมุนไฟล์ log เก็บย้อนหลัง 5 รอบ พร้อม regression test |
+| 1.2 | "Disable devices" มีผลทันที | เสร็จ: ยกเลิกทั้ง connection ที่เปิดอยู่และกำลังเริ่ม; เปิดกลับแล้ว scan ทันที |
+| 1.3 | ตั้งค่า Language ใช้ได้จริง | เสร็จ: ซ่อนตัวเลือก Language จนกว่าจะมีคำแปลที่ใช้งานได้ |
+| 1.4 | ห้ามใช้ `.` ในชื่อ profile | เสร็จ: ตรวจชื่อเมื่อสร้าง/เปลี่ยนชื่อ เก็บชื่อที่พิมพ์ไว้เมื่อไม่ผ่าน และคงการอ่านรหัส plugin ที่มี '.' |
+| 1.5 | CI: clippy ของ `ajazz-sdk` | เสร็จ: clippy SDK ทั้ง default และ async; จำกัด flush_batch ตาม feature ที่ใช้งาน |
+| 1.6 | Release: รัน test ก่อน build | เสร็จ: release workflow รัน tests ทั้งแอปและ SDK ก่อน build |
+| 1.7 | Version เดียวกันทุกที่ | เสร็จ: package script ปฏิเสธเวอร์ชันที่ต่างจาก Cargo.toml; Settings แสดง CARGO_PKG_VERSION |
 | 1.8 | Code signing | README เตือนเรื่อง installer ที่ไม่ได้ sign ถ้ามี certificate (หรือใช้ Azure Trusted Signing) ควร sign ทั้ง `.exe` และ installer ใน release workflow |
 
 ## P2: ช่องว่างจากการ port (ดู "Deliberate differences" ใน native/PORTING.md)
 
 | # | งาน | รายละเอียด |
 |---|---|---|
-| 2.1 | Title ตัวหนา/ตัวเอียง | ตอนนี้เก็บค่าไว้แต่ไม่ได้วาด ต้องเพิ่ม font Pixeloid Sans แบบ Bold (ถ้ามี) หรือจำลองด้วย stroke/shear ใน `render.rs` |
+| 2.1 | Title ตัวหนา/ตัวเอียง | เสร็จ: จำลอง bold/italic เฉพาะชั้นข้อความ พร้อมทดสอบภาพ |
 | 2.2 | GIF แบบเคลื่อนไหว | ตอนนี้แสดงแค่เฟรมแรก ต้องมี timer ต่อ key และ cache เฟรมที่ encode แล้ว เพื่อไม่ให้ส่ง JPEG ถี่เกินไปจนรบกวน HID |
-| 2.3 | ลากตำแหน่ง layer ใน startup image editor | ตอนนี้ใช้ slider อย่างเดียว ควรลากบน preview ได้ด้วย |
-| 2.4 | Toggle Action ที่มีลูกเกิน 2 ตัว | key ไม่แสดงรูป state (Preserved quirk) ควรแสดงรูปของลูกตัวที่ active แทน |
-| 2.5 | ทดสอบ UI อัตโนมัติ | ไม่มี UI test แทน Playwright เดิม ควรเพิ่ม test ของ `Workspace` ด้วย `gpui::TestAppContext` อย่างน้อยกรณี drop (controller ต้องตรง), move, context menu และ minimum width |
-| 2.6 | Test ของ apply logo packet | `lib/ajazz-sdk/src/protocol/request.rs:316` มี `TODO: Add test for apply logo image packet` |
+| 2.3 | ลากตำแหน่ง layer ใน startup image editor | เสร็จ: ลาก layer ที่เลือกบน preview ได้ พร้อม sliders; compose ภาพเต็มนอก UI thread |
+| 2.4 | Toggle Action ที่มีลูกเกิน 2 ตัว | เสร็จ: แสดง icon/title ของ child ที่ active แทน state ของ parent |
+| 2.5 | ทดสอบ UI อัตโนมัติ | เพิ่มแล้ว: GPUI TestAppContext ตรวจ controller ของ drop/move, การสร้าง context menu และ minimum width; ยังไม่ใช่ visual end-to-end test |
+| 2.6 | Test ของ apply logo packet | เสร็จ: ทดสอบ STP commit packet ทั้ง v1/v2 ตามเส้นทาง set_logo_image ที่ใช้อยู่จริง |
 
 ## P3: ระยะยาว
 
@@ -52,3 +52,31 @@
 1. P0 ทั้งหมด (commit/PR ให้งานปลอดภัยก่อน)
 2. 1.1, 1.4, 1.5, 1.6 (งานเล็ก ได้ผลมาก)
 3. 1.2, 1.3, 1.7 แล้วตามด้วย P2 ตามความต้องการใช้งาน
+
+## UX และ performance (2026-12-05)
+
+| จุด | ผลที่เปลี่ยน | หลักฐาน |
+|---|---|---|
+| Refresh ปุ่มเดียว | วาดเฉพาะช่องที่เปลี่ยน ใช้ภาพ/texture เดิมของช่องอื่น | test ตรวจ Arc identity ของช่องที่ไม่เปลี่ยน |
+| Render cache | cache ทั้งภาพที่ decode และภาพที่ย่อแล้ว | โหลดจำลอง 50 updates ใน debug: full refresh เดิม 19.26 s; หลัง cache full 1.10 s, single-slot 82 ms โดยประมาณ |
+| USB output | worker ต่ออุปกรณ์ คิวเก็บภาพล่าสุดต่อช่อง ไม่ส่ง pixel ที่เหมือนเดิม; จำกัด 30 Hz | test ส่ง 100 updates แล้วคิวเหลือภาพล่าสุดของช่องเดิมและไม่ทิ้งช่องอื่น |
+| JPEG/HID | cache encode 8 MiB / 64 รายการ, ใช้ report buffer ซ้ำ | SDK test ยืนยัน bytes และ orientation ตรงกับการ encode โดยตรง |
+| Input | คิวแยกต่อช่อง ไม่ถือ session lock รอ action; ไม่เขียน profile เมื่อ state ไม่เปลี่ยน | test Multi Action ไม่ขวางปุ่มอื่น และไม่ทับ title/settings ที่แก้ระหว่างรอ |
+| Run Command | อ่าน output พร้อมรอ child แบบ async | regression test output เกิน pipe buffer 64 KiB ไม่ค้าง |
+| Sidebar | ค้นหา action, click/keyboard เพื่อเพิ่ม, inspector อยู่ด้านขวา | GPUI tests ผ่าน; ตรวจหน้าหลักและเปิด inspector ในหน้าต่างจริงแล้ว |
+| Startup editor | ลาก layer, preview ที่ความละเอียดแสดงผล, full compose นอก UI thread; แสดงผลเมื่อ IO เสร็จ | compile/lint/tests; ทดสอบส่งภาพกับ AKP05E_552A จริง |
+
+เวลา render เป็น microbenchmark ใน debug build ไม่ใช่ latency จากการกดปุ่มจริงถึงแอปปลายทาง ผลขึ้นกับโหลดเครื่องและข้อมูลใน profile
+
+### ผลทดสอบ HID บน AKP05E_552A
+
+| งาน | ก่อนแยก read/write handle | หลังแยก handle |
+|---|---:|---:|
+| encode/commit ภาพปุ่มเดียวที่ cache แล้ว เฉลี่ย 10 ครั้ง | 61.48 ms | 0.84 ms |
+| encode/commit ภาพเริ่มต้น 14 ช่อง | 237.98 ms | 194.37 ms |
+
+Reader ยังคง timeout 50 ms แต่ใช้ handle แยกบน Windows จึงไม่ถือ lock ขวาง writer; ไม่เพิ่ม unsafe Sync และคง BAT/JPEG/STP เดิม ตัวเลขนี้คือเวลา API/HID commit ไม่ใช่เวลา physical key → แอปปลายทาง
+
+การตรวจ hardware ซ้ำรอบสุดท้ายส่งภาพครบ 14 ช่องใน 209.42 ms, cached single-slot เฉลี่ย 0.83 ms และจบด้วย exit 0 โดยไม่มี warning ระหว่าง cleanup รอบก่อนหน้านั้นหนึ่งรอบพบอุปกรณ์หลุด; ตัวตรวจจะคืน failure หาก reset/flush ตอน cleanup ไม่สำเร็จ
+
+Runtime widget/Discord image/title/state updates ไม่เขียน profile ลง disk ทุกเฟรมแล้ว; การแก้ settings/appearance ใน inspector ยังคงบันทึกตามเดิม มี regression test แยกสองกรณีนี้
