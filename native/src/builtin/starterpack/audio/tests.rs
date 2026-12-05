@@ -130,6 +130,7 @@ fn audio_peak_animation_keeps_the_speaker_anchor_fixed() {
 
 #[cfg(windows)]
 #[test]
+#[ignore = "requires a real default Windows sound output; run explicitly on an audio workstation"]
 fn windows_default_output_snapshot_is_readable() {
 	let snapshot = super::platform::snapshot().expect("default Windows output should be readable");
 
