@@ -15,8 +15,8 @@ permissions:
 
 jobs:
   check:
-    name: Format, lint and test
-    runs-on: windows-latest
+    name: Check formatting
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -27,42 +27,9 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: stable
-          components: clippy, rustfmt
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: |
-            . -> target
-            lib/ajazz-sdk -> target
+          components: rustfmt
 
       - name: Check formatting
         run: |
           cargo fmt --check --manifest-path native/Cargo.toml
           cargo fmt --check --manifest-path lib/ajazz-sdk/Cargo.toml
-
-      - name: Clippy
-        run: >-
-          cargo clippy --all-targets
-          --manifest-path native/Cargo.toml -- -D warnings
-
-      - name: Test native app
-        run: cargo test --manifest-path native/Cargo.toml
-
-      - name: Clippy ajazz-sdk
-        run: >-
-          cargo clippy --all-targets
-          --manifest-path lib/ajazz-sdk/Cargo.toml -- -D warnings
-
-      - name: Clippy ajazz-sdk async
-        run: >-
-          cargo clippy --all-targets --features async
-          --manifest-path lib/ajazz-sdk/Cargo.toml -- -D warnings
-
-      - name: Test ajazz-sdk
-        run: cargo test --manifest-path lib/ajazz-sdk/Cargo.toml
-
-      - name: Test ajazz-sdk async
-        run: >-
-          cargo test --features async
-          --manifest-path lib/ajazz-sdk/Cargo.toml

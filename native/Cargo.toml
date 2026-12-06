@@ -1,6 +1,6 @@
 [package]
 name = "pixeldeck-native"
-version = "0.1.0"
+version = "0.2.1"
 description = "Native GPUI desktop app for Ajazz stream controllers"
 license = "GPL-3.0-or-later"
 edition = "2024"

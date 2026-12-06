@@ -5,7 +5,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !define VERSION "0.2.1"
 !endif
 !ifndef SOURCE
   !define SOURCE "..\..\target\release"

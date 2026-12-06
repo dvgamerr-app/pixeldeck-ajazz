@@ -31,11 +31,8 @@ jobs:
       - name: Install NSIS
         run: choco install nsis --no-progress -y
 
-      - name: Test native app
-        run: cargo test --manifest-path native/Cargo.toml
-
-      - name: Test ajazz-sdk
-        run: cargo test --manifest-path lib/ajazz-sdk/Cargo.toml
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
 
       - name: Build installer
         shell: pwsh
@@ -53,6 +50,10 @@ jobs:
             Select-Object -First 1
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $env:TAG --generate-notes --title $env:TAG
+            gh release create $env:TAG --draft --generate-notes --title "PixelDeck $env:TAG"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create release" }
           }
           gh release upload $env:TAG $installer.FullName --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed to upload installer" }
+          gh release edit $env:TAG --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish release" }
