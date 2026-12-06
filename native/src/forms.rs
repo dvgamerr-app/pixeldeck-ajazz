@@ -96,7 +96,7 @@ const MARKET_INTERVALS: &[(i64, &str)] = &[(5000, "5 s"), (10000, "10 s"), (1500
 pub fn fields(kind: ActionKind) -> &'static [Field] {
 	use FieldKind::*;
 	match kind {
-		ActionKind::Multi | ActionKind::Toggle => &[],
+		ActionKind::Multi | ActionKind::Toggle | ActionKind::AiLimitUsage => &[],
 		ActionKind::RunCommand => &[
 			field!("down", "Key down / dial press", Text { placeholder: "Command" }),
 			field!("up", "Key up / dial release", Text { placeholder: "Command" }),
@@ -208,6 +208,17 @@ pub fn fields(kind: ActionKind) -> &'static [Field] {
 			field!("label", "Key label", Text { placeholder: "Optional" }),
 		],
 		ActionKind::Weather => &[
+			field!(
+				"primary",
+				"Main value",
+				Choice(&[("temperature", "Temperature"), ("apparent", "Feels like"), ("wind", "Wind speed"), ("rain", "Rain chance")])
+			),
+			field!("showIcon", "Show weather icon", Toggle),
+			field!("showCondition", "Show condition", Toggle),
+			field!("showTemperature", "Show temperature", Toggle),
+			field!("showApparent", "Show feels like", Toggle),
+			field!("showWind", "Show wind speed", Toggle),
+			field!("showRain", "Show rain chance", Toggle),
 			field!("lat", "Latitude", Number { placeholder: "13.72" }),
 			field!("lon", "Longitude", Number { placeholder: "100.41" }),
 			field!("interval", "Refresh", NumberChoice(&[(900000, "15 min"), (1800000, "30 min"), (3600000, "1 h")])),
@@ -346,11 +357,13 @@ pub fn note(kind: ActionKind) -> Option<&'static str> {
 		ActionKind::InputSimulation => Some("Input uses the enigo token format, e.g. [Text(\"hello\"), Key(Return, Click)]."),
 		ActionKind::SystemVolume => Some("Adjust the amount changed by each dial step."),
 		ActionKind::GoldPrice => Some("Pressing the key opens the XAUUSD chart. Network refreshes are shared across identical keys."),
-		ActionKind::CurrencyRate | ActionKind::AirQuality => Some("Press the key to refresh immediately."),
+		ActionKind::CurrencyRate => Some("Press the key to refresh immediately."),
+		ActionKind::AirQuality => Some("Reads AQI, temperature, wind and humidity from this IQAir URL. Press to refresh. If IQAir is unavailable, no other data source is substituted."),
 		ActionKind::StockPrice => Some("When cost and quantity are set, the key shows the position P/L. Without them, it shows daily change."),
 		ActionKind::PowerShell => Some("Runs scripts/<name>.ps1 next to the app with no console window."),
-		ActionKind::Weather => Some("Defaults to Nong Khaem, Bangkok."),
+		ActionKind::Weather => Some("Choose the main value and additional readings. The main value is not repeated below. Wind is in km/h. Defaults to Nong Khaem, Bangkok."),
 		ActionKind::WorkHours => Some("The clock updates once per minute."),
+		ActionKind::AiLimitUsage => Some("Shows Codex and Claude together: quota window, percentage left, and time until reset. Install hooks in Settings → AI Usage; press the dial to refresh."),
 		_ => None,
 	}
 }
@@ -364,7 +377,9 @@ pub fn defaults(kind: ActionKind) -> Value {
 		ActionKind::StockPrice => json!({ "symbol": "AAPL", "displayName": "", "cost": "", "qty": "", "interval": 10000 }),
 		ActionKind::AirQuality => json!({ "url": "https://www.iqair.com/th-en/thailand/bangkok/nong-khaem", "interval": 3600000 }),
 		ActionKind::PowerShell => json!({ "script": "", "label": "" }),
-		ActionKind::Weather => json!({ "lat": "13.72", "lon": "100.41", "interval": 1800000 }),
+		ActionKind::Weather => {
+			json!({ "lat": "13.72", "lon": "100.41", "interval": 1800000, "primary": "temperature", "showIcon": true, "showCondition": true, "showTemperature": true, "showApparent": true, "showWind": true, "showRain": true })
+		}
 		ActionKind::WorkHours => json!({ "startH": 9, "endH": 18 }),
 		_ => json!({}),
 	}
@@ -437,6 +452,7 @@ mod tests {
 			ActionKind::PowerShell,
 			ActionKind::Weather,
 			ActionKind::WorkHours,
+			ActionKind::AiLimitUsage,
 		] {
 			let defaults = defaults(kind);
 			for field in fields(kind) {

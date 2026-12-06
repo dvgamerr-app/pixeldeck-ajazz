@@ -125,6 +125,8 @@ pub enum ActionKind {
 	Weather,
 	#[serde(rename = "com.dvgamerr.widgets.work-hours")]
 	WorkHours,
+	#[serde(rename = "com.dvgamerr.widgets.ai-limit-usage", alias = "com.dvgamerr.widgets.token-usage")]
+	AiLimitUsage,
 	#[serde(rename = "me.amankhanna.oadiscord.togglemute")]
 	DiscordMute,
 	#[serde(rename = "me.amankhanna.oadiscord.toggledeafen")]
@@ -171,7 +173,7 @@ pub enum ActionKind {
 }
 
 impl ActionKind {
-	pub const ALL: [ActionKind; 30] = [
+	pub const ALL: [ActionKind; 31] = [
 		ActionKind::Multi,
 		ActionKind::Toggle,
 		ActionKind::RunCommand,
@@ -188,6 +190,7 @@ impl ActionKind {
 		ActionKind::PowerShell,
 		ActionKind::Weather,
 		ActionKind::WorkHours,
+		ActionKind::AiLimitUsage,
 		ActionKind::DiscordMute,
 		ActionKind::DiscordDeafen,
 		ActionKind::DiscordPushToMute,
@@ -260,6 +263,14 @@ impl ActionKind {
 			ActionKind::PowerShell => spec!("PowerShell", "Run a bundled PowerShell script", KEYPAD, "icons/widgets-powershell.svg", false, false),
 			ActionKind::Weather => spec!("Weather", "Current weather from Open-Meteo", KEYPAD, "icons/widgets-weather.svg", false, false),
 			ActionKind::WorkHours => spec!("Work Hours Clock", "Clock and weekday work-hours progress", KEYPAD, "icons/widgets-work.svg", false, false),
+			ActionKind::AiLimitUsage => spec!(
+				"AI Usage",
+				"Codex and Claude quotas together, with remaining percentages and reset timers",
+				ENCODER,
+				"icons/ai-usage.svg",
+				false,
+				false
+			),
 			ActionKind::DiscordMute => spec!("Toggle Mute", "Mute and unmute yourself", KEYPAD, ["icons/discord/mute_0.svg", "icons/discord/mute_1.svg"], true),
 			ActionKind::DiscordDeafen => spec!(
 				"Toggle Deafen",
@@ -388,6 +399,7 @@ impl ActionKind {
 			ActionKind::PowerShell => "com.dvgamerr.widgets.powershell",
 			ActionKind::Weather => "com.dvgamerr.widgets.weather",
 			ActionKind::WorkHours => "com.dvgamerr.widgets.work-hours",
+			ActionKind::AiLimitUsage => "com.dvgamerr.widgets.ai-limit-usage",
 			ActionKind::DiscordMute => "me.amankhanna.oadiscord.togglemute",
 			ActionKind::DiscordDeafen => "me.amankhanna.oadiscord.toggledeafen",
 			ActionKind::DiscordPushToMute => "me.amankhanna.oadiscord.pushtomute",

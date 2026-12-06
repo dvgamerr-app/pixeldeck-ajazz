@@ -49,11 +49,8 @@ fn panel_frame(title: &'static str, workspace: WeakEntity<Workspace>) -> gpui::S
 		.flex_col()
 		.gap_4()
 		.p_5()
-		.rounded_xl()
-		.bg(rgb(colour::panel()))
-		.border_1()
-		.border_color(rgb(colour::border()))
-		.shadow_lg()
+		.bg(rgb(if title == "Profiles" { 0x000000 } else { colour::panel() }))
+		.when(title != "Profiles", |this| this.rounded_xl().border_1().border_color(rgb(colour::border())).shadow_lg())
 		.child(
 			div()
 				.flex()
@@ -82,6 +79,9 @@ pub struct SettingsPanel {
 	workspace: WeakEntity<Workspace>,
 	settings: Settings,
 	brightness: Entity<SliderState>,
+	usage: Vec<crate::usage::Summary>,
+	usage_busy: bool,
+	usage_message: Option<String>,
 	_subscriptions: Vec<Subscription>,
 }
 
@@ -94,14 +94,19 @@ impl SettingsPanel {
 			this.save();
 			cx.notify();
 		});
-		Self {
+		let mut panel = Self {
 			core,
 			runtime,
 			workspace,
 			settings,
 			brightness,
+			usage: Vec::new(),
+			usage_busy: false,
+			usage_message: None,
 			_subscriptions: vec![subscription],
-		}
+		};
+		panel.refresh_usage(None, cx);
+		panel
 	}
 
 	/// Settings changed elsewhere (e.g. a Device Brightness action).
@@ -116,6 +121,127 @@ impl SettingsPanel {
 	fn save(&self) {
 		let (core, settings) = (self.core.clone(), self.settings.clone());
 		self.runtime.spawn(async move { core.save_settings(settings).await });
+	}
+
+	fn refresh_usage(&mut self, action: Option<(crate::usage::Provider, bool)>, cx: &mut Context<Self>) {
+		if self.usage_busy {
+			return;
+		}
+		self.usage_busy = true;
+		self.usage_message = None;
+		let job = self.runtime.spawn(crate::usage::update(action));
+		cx.spawn(async move |this, cx| {
+			let result = job.await;
+			let _ = this.update(cx, |this, cx| {
+				this.usage_busy = false;
+				match result {
+					Ok(Ok(usage)) => {
+						this.usage = usage;
+						this.usage_message = action.map(|(provider, installed)| {
+							if installed {
+								format!("{} hooks installed. Restart the CLI session to activate them.", provider.name())
+							} else {
+								format!("{} hooks removed. Saved usage is kept. Restart the CLI session.", provider.name())
+							}
+						});
+					}
+					Ok(Err(error)) => this.usage_message = Some(format!("Could not update usage hooks: {error:#}")),
+					Err(error) => this.usage_message = Some(format!("Usage task failed: {error}")),
+				}
+				cx.notify();
+			});
+		})
+		.detach();
+		cx.notify();
+	}
+
+	fn usage_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+		let mut section = div().flex().flex_col().gap_3().child(heading("AI USAGE")).child(
+			div()
+				.text_xs()
+				.text_color(rgb(colour::muted()))
+				.child("Local token history and provider-reported plan quotas. Claude also uses a status line bridge; your existing status line is restored on uninstall."),
+		);
+		for provider in crate::usage::Provider::ALL {
+			let summary = self.usage.iter().find(|summary| summary.provider == provider);
+			let installed = summary.is_some_and(|summary| summary.installed);
+			let status = if self.usage_busy {
+				"Updating…"
+			} else if installed {
+				"Installed"
+			} else {
+				"Not installed"
+			};
+			let mut row = div().flex().flex_col().gap_2().p_3().bg(rgb(0x000000)).child(
+				div()
+					.flex()
+					.justify_between()
+					.items_center()
+					.child(div().text_sm().child(format!("{} · {status}", provider.name())))
+					.child(
+						div()
+							.flex()
+							.gap_2()
+							.child(
+								chip(format!("usage-{}-install", provider.name()), "Install", false)
+									.disabled(self.usage_busy)
+									.on_click(cx.listener(move |this, _, _, cx| this.refresh_usage(Some((provider, true)), cx))),
+							)
+							.child(
+								chip(format!("usage-{}-uninstall", provider.name()), "Uninstall", false)
+									.disabled(self.usage_busy || !installed)
+									.on_click(cx.listener(move |this, _, _, cx| this.refresh_usage(Some((provider, false)), cx))),
+							),
+					),
+			);
+			if let Some(summary) = summary {
+				row = row.child(div().text_xs().child(format!(
+					"{} sessions · Input {} · Output {} · Cache read {} · Cache write {}",
+					summary.sessions, summary.tokens.input, summary.tokens.output, summary.tokens.cached, summary.tokens.cache_write
+				)));
+				if summary.limits.is_empty() {
+					row = row.child(
+						div()
+							.text_xs()
+							.text_color(rgb(colour::muted()))
+							.child("Plan quota: no provider data yet. Use a supported signed-in CLI session, then refresh."),
+					);
+				}
+				for limit in &summary.limits {
+					let reset = limit
+						.resets_at
+						.and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
+						.map(|time| time.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
+						.unwrap_or_else(|| "unknown".into());
+					row = row.child(
+						div()
+							.text_xs()
+							.child(format!("{}: last reported {:.1}% remaining · resets {reset}", limit.label, 100.0 - limit.used_percent)),
+					);
+				}
+				if summary.quota_updated_at > 0 {
+					let age = std::time::SystemTime::now()
+						.duration_since(std::time::UNIX_EPOCH)
+						.unwrap_or_default()
+						.as_secs()
+						.saturating_sub(summary.quota_updated_at);
+					row = row.child(div().text_xs().text_color(rgb(colour::muted())).child(format!("Quota snapshot: {age}s ago; refresh for current data.")));
+				}
+				if let Some(error) = &summary.error {
+					row = row.child(div().text_xs().text_color(rgb(colour::muted())).child(error.clone()));
+				}
+			}
+			section = section.child(row);
+		}
+		section = section.child(
+			chip("usage-refresh", "Refresh usage", false)
+				.disabled(self.usage_busy)
+				.on_click(cx.listener(|this, _, _, cx| this.refresh_usage(None, cx))),
+		);
+		if let Some(message) = &self.usage_message {
+			section = section.child(div().text_xs().child(message.clone()));
+		}
+		section
 	}
 
 	fn toggle(&self, id: &'static str, label: &'static str, help: &'static str, value: bool, set: fn(&mut Settings, bool), cx: &mut Context<Self>) -> AnyElement {
@@ -164,7 +290,7 @@ impl Render for SettingsPanel {
 			.child(self.toggle(
 				"settings-background",
 				"Run in background",
-				"Keep running in the tray when the window is closed",
+				"When on, Close hides the window in the tray and devices keep running. When off, Close exits the app.",
 				settings.background,
 				|s, v| s.background = v,
 				cx,
@@ -185,6 +311,7 @@ impl Render for SettingsPanel {
 				|s, v| s.disabledevices = v,
 				cx,
 			))
+			.child(self.usage_section(cx))
 			.child(heading("APPLICATION"))
 			.child(
 				div()
@@ -326,11 +453,10 @@ impl ProfilesPanel {
 			.pr_2()
 			.py_1()
 			.rounded_md()
-			.when(active, |this| this.bg(rgb(colour::raised())))
 			.child(
 				div()
 					.text_sm()
-					.when(active, |this| this.font_weight(FontWeight::SEMIBOLD))
+					.when(active, |this| this.font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour::ACCENT)))
 					.child(if depth > 0 { format!("{label}  ({profile})") } else { label }),
 			)
 			.child(

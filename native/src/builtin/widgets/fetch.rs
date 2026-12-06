@@ -3,7 +3,10 @@ use regex::Regex;
 use reqwest::{Client, Response, Url};
 use serde_json::Value as SettingsValue;
 use serde_json::Value;
-use std::{sync::LazyLock, time::Duration};
+use std::{
+	sync::LazyLock,
+	time::{Duration, Instant, SystemTime},
+};
 
 use crate::builtin::widgets::model::{setting_f64, setting_string, ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData};
 
@@ -23,11 +26,15 @@ static CLIENT: LazyLock<Client> = LazyLock::new(|| {
 });
 static AQI_STRICT: LazyLock<Regex> = LazyLock::new(|| {
 	Regex::new(
-		r#"(?is)class=[\"']([^\"']*aqi-legend-bg-[^\"']*)[\"'][^>]*>.*?<p[^>]*>\s*([0-9]{1,3})\s*</p>.*?US AQI.*?</div>\s*<p[^>]*class=[\"'][^\"']*font-body-l-medium[^\"']*[\"'][^>]*>\s*([^<]+?)\s*</p>"#,
+		r#"(?is)class=["']([^"']*aqi-legend-bg-[^"']*)["'][^>]*>\s*<p\b[^>]*>\s*([0-9]{1,5})(?:\s|<!--.*?-->|\*)*</p>\s*<span\b[^>]*>\s*US\s+AQI(?:⁺|\+)?\s*</span>\s*</div>\s*<p\b[^>]*class=["'][^"']*\bfont-body-l-medium\b[^"']*["'][^>]*>\s*([^<]+?)\s*</p>"#,
 	)
 	.unwrap()
 });
-static AQI_VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#">\s*([0-9]{1,3})\s*<"#).unwrap());
+static AQI_SCHEMA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<script\b[^>]*\btype\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script\s*>"#).unwrap());
+static AQI_TEMPERATURE: LazyLock<Regex> =
+	LazyLock::new(|| Regex::new(r#"(?is)<img\b[^>]*\balt=["']weather condition icon["'][^>]*>\s*<p\b[^>]*>\s*([+-]?[0-9]{1,3}(?:\.[0-9]+)?)(?:\s|<!--.*?-->)*(?:°|&deg;)(?:C|F)?\s*</p>"#).unwrap());
+static AQI_WIND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<img\b[^>]*\balt=["']wind direction icon["'][^>]*>\s*<p\b[^>]*>\s*([0-9]{1,3}(?:\.[0-9]+)?)\s*km/h\s*</p>"#).unwrap());
+static AQI_HUMIDITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<img\b[^>]*\balt=["']weather humid icon["'][^>]*>\s*<p\b[^>]*>\s*([0-9]{1,3})\s*%\s*</p>"#).unwrap());
 
 /// A refresh that produced no data.
 #[derive(Clone)]
@@ -37,13 +44,17 @@ pub struct Failure {
 	/// down — rather than the widget being misconfigured. Those refreshes are skipped
 	/// silently so a dropped connection never repaints a working widget.
 	pub unreachable: bool,
+	pub retry_after: Option<Duration>,
+	pub blocked: bool,
 }
 
 impl From<anyhow::Error> for Failure {
 	fn from(error: anyhow::Error) -> Self {
 		Self {
+			blocked: error.downcast_ref::<IqairRateLimited>().is_some_and(|error| error.blocked),
 			// Every reqwest failure is a transport or HTTP-status problem; bad settings
 			// surface as our own `bail!`/`anyhow!` messages instead.
+			retry_after: error.downcast_ref::<IqairRateLimited>().map(|error| error.delay),
 			unreachable: error.chain().any(|cause| cause.is::<reqwest::Error>()),
 			message: format!("{error:#}"),
 		}
@@ -58,6 +69,7 @@ pub async fn widget(kind: ActionKind, settings: &SettingsValue) -> Result<Widget
 		ActionKind::AirQuality => fetch_air_quality(settings).await.map(WidgetData::AirQuality),
 		ActionKind::Weather => fetch_weather(settings).await.map(WidgetData::Weather),
 		ActionKind::WorkHours => Ok(WidgetData::WorkHours),
+		ActionKind::AiLimitUsage => crate::usage::dial_snapshot().await.map(WidgetData::AiUsage),
 		_ => bail!("action has no scheduled data source"),
 	}
 }
@@ -161,86 +173,160 @@ fn decode_html(value: &str) -> String {
 	value.replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").replace("&nbsp;", " ")
 }
 
-fn parse_air_quality(html: &str) -> Result<AirQualityData> {
-	if let Some(captures) = AQI_STRICT.captures(html) {
-		return Ok(AirQualityData {
-			aqi: captures[2].parse()?,
-			level: decode_html(captures[3].trim()),
-		});
+fn observation_aqi(value: &Value) -> Result<Option<u16>> {
+	if let Some(items) = value.as_array() {
+		for item in items {
+			if let Some(aqi) = observation_aqi(item)? {
+				return Ok(Some(aqi));
+			}
+		}
 	}
+	if value["@id"].as_str().is_some_and(|id| id.ends_with("#aqi-observation")) {
+		let measurements = value["variableMeasured"].as_array().context("IQAir observation has no measurements")?;
+		for measurement in measurements {
+			if measurement["unitText"].as_str().is_some_and(|unit| unit.starts_with("US AQI")) {
+				let number = measurement["value"].as_f64().context("IQAir AQI is not numeric")?;
+				if !number.is_finite() || number.fract() != 0.0 || !(0.0..=f64::from(u16::MAX)).contains(&number) {
+					bail!("Invalid IQAir AQI value");
+				}
+				return Ok(Some(number as u16));
+			}
+		}
+		bail!("IQAir observation has no US AQI measurement");
+	}
+	if let Some(graph) = value.get("@graph") {
+		return observation_aqi(graph);
+	}
+	Ok(None)
+}
 
-	let label = html.to_ascii_lowercase().find("us aqi").ok_or_else(|| anyhow!("US AQI label not found"))?;
-	let before = &html[label.saturating_sub(4_000)..label];
-	let aqi = AQI_VALUE
-		.captures_iter(before)
-		.last()
-		.and_then(|captures| captures[1].parse().ok())
-		.ok_or_else(|| anyhow!("AQI value not found"))?;
-	Ok(AirQualityData { aqi, level: String::new() })
+fn weather_number(regex: &Regex, html: &str) -> Result<Option<f64>> {
+	regex
+		.captures(html)
+		.map(|capture| {
+			let value: f64 = capture[1].parse().context("Invalid IQAir weather value")?;
+			if !value.is_finite() {
+				bail!("Invalid IQAir weather value");
+			}
+			Ok(value)
+		})
+		.transpose()
+}
+
+fn parse_air_quality(html: &str) -> Result<AirQualityData> {
+	let page = html.find("</h1>").map(|start| &html[start..]).unwrap_or(html);
+	let badge = AQI_STRICT.captures(page);
+	let mut aqi = badge.as_ref().map(|capture| capture[2].parse::<u16>().context("Invalid IQAir badge value")).transpose()?;
+	if aqi.is_none() {
+		for script in AQI_SCHEMA.captures_iter(html) {
+			let data: Value = serde_json::from_str(&script[1]).context("Invalid IQAir structured data")?;
+			if let Some(value) = observation_aqi(&data)? {
+				aqi = Some(value);
+				break;
+			}
+		}
+	}
+	let aqi = aqi.context("Current IQAir US AQI card was not found")?;
+	let level = badge
+		.as_ref()
+		.filter(|capture| capture[2].parse::<u16>().ok() == Some(aqi))
+		.map(|capture| decode_html(capture[3].trim()))
+		.unwrap_or_default();
+	let start = badge.as_ref().and_then(|capture| capture.get(0)).map(|matched| matched.start()).or_else(|| page.find("aqi-legend-bg-"));
+	let weather = start.map(|start| page[start..].split("<h2").next().unwrap_or_default()).unwrap_or_default();
+	let temperature = weather_number(&AQI_TEMPERATURE, weather)?;
+	let wind_kph = weather_number(&AQI_WIND, weather)?;
+	let humidity = weather_number(&AQI_HUMIDITY, weather)?;
+	if wind_kph.is_some_and(|value| value < 0.0) || humidity.is_some_and(|value| !(0.0..=100.0).contains(&value)) {
+		bail!("Invalid IQAir wind or humidity value");
+	}
+	Ok(AirQualityData {
+		aqi,
+		level,
+		temperature,
+		wind_kph,
+		humidity: humidity.map(|value| value as u8),
+	})
+}
+
+const IQAIR_RATE_LIMIT_PAUSE: Duration = Duration::from_secs(15 * 60);
+const IQAIR_CACHE_TTL: Duration = Duration::from_secs(60);
+
+#[derive(Debug)]
+struct IqairRateLimited {
+	delay: Duration,
+	blocked: bool,
+}
+
+impl std::fmt::Display for IqairRateLimited {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let reason = if self.blocked {
+			"IQAir blocked this client (Vercel challenge)"
+		} else {
+			"IQAir rate limited (HTTP 429)"
+		};
+		write!(f, "{reason}; retry in {} seconds", self.delay.as_secs())
+	}
+}
+
+impl std::error::Error for IqairRateLimited {}
+
+#[derive(Default)]
+struct IqairRequests {
+	limited_until: Option<Instant>,
+	blocked: bool,
+	cached: Option<(Url, Instant, AirQualityData)>,
+}
+
+// Shared across slots, refresh clicks and profile changes so they cannot bypass a server cooldown.
+static IQAIR_REQUESTS: tokio::sync::Mutex<IqairRequests> = tokio::sync::Mutex::const_new(IqairRequests {
+	limited_until: None,
+	blocked: false,
+	cached: None,
+});
+
+fn iqair_retry_after(value: Option<&str>, now: SystemTime) -> Duration {
+	let delay = value.and_then(|value| {
+		value.trim().parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
+			let date = jiff::Timestamp::strptime("%a, %d %b %Y %H:%M:%S GMT %z", format!("{} +0000", value.trim())).ok()?;
+			let seconds = u64::try_from(date.as_second()).ok()?;
+			SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))?.duration_since(now).ok()
+		})
+	});
+	delay.unwrap_or(IQAIR_RATE_LIMIT_PAUSE).max(Duration::from_secs(60)).min(Duration::from_secs(86_400))
 }
 
 async fn fetch_air_quality(settings: &SettingsValue) -> Result<AirQualityData> {
 	let url = iqair_url(settings)?;
-	let iqair_result = async {
-		let response = CLIENT
-			.get(url.clone())
-			.send()
-			.await
-			.context("IQAir request failed")?
-			.error_for_status()
-			.context("IQAir returned an error")?;
-		parse_air_quality(&response.text().await.context("invalid IQAir response")?)
-	}
-	.await;
-	match iqair_result {
-		Ok(data) => Ok(data),
-		Err(error) => {
-			log::debug!("IQAir scrape failed; using Open-Meteo AQI fallback: {error:#}");
-			fetch_open_meteo_aqi(&url).await
+	let mut requests = IQAIR_REQUESTS.lock().await;
+	if let Some(remaining) = requests.limited_until.and_then(|until| until.checked_duration_since(Instant::now())) {
+		return Err(IqairRateLimited {
+			delay: remaining,
+			blocked: requests.blocked,
 		}
+		.into());
 	}
-}
-
-async fn fetch_open_meteo_aqi(iqair_url: &Url) -> Result<AirQualityData> {
-	let location = iqair_url
-		.path_segments()
-		.and_then(|mut segments| segments.rfind(|segment| !segment.is_empty()))
-		.unwrap_or("Bangkok")
-		.replace('-', " ");
-	let geocoding: Value = CLIENT
-		.get("https://geocoding-api.open-meteo.com/v1/search")
-		.query(&[("name", location), ("count", "1".to_owned()), ("language", "en".to_owned()), ("format", "json".to_owned())])
-		.send()
-		.await
-		.context("AQI location lookup failed")?
-		.error_for_status()
-		.context("AQI location lookup returned an error")?
-		.json()
-		.await
-		.context("invalid AQI location response")?;
-	let latitude = number(geocoding.pointer("/results/0/latitude")).ok_or_else(|| anyhow!("AQI location was not found"))?;
-	let longitude = number(geocoding.pointer("/results/0/longitude")).ok_or_else(|| anyhow!("AQI location was not found"))?;
-	let payload: Value = CLIENT
-		.get("https://air-quality-api.open-meteo.com/v1/air-quality")
-		.query(&[
-			("latitude", latitude.to_string()),
-			("longitude", longitude.to_string()),
-			("current", "us_aqi".to_owned()),
-			("timezone", "auto".to_owned()),
-		])
-		.send()
-		.await
-		.context("Open-Meteo AQI request failed")?
-		.error_for_status()
-		.context("Open-Meteo AQI returned an error")?
-		.json()
-		.await
-		.context("invalid Open-Meteo AQI response")?;
-	let aqi = number(payload.pointer("/current/us_aqi"))
-		.ok_or_else(|| anyhow!("US AQI value is missing"))?
-		.round()
-		.clamp(0.0, u16::MAX as f64) as u16;
-	Ok(AirQualityData { aqi, level: String::new() })
+	if let Some((cached_url, fetched, data)) = &requests.cached
+		&& cached_url == &url
+		&& fetched.elapsed() < IQAIR_CACHE_TTL
+	{
+		return Ok(data.clone());
+	}
+	let response = CLIENT.get(url.clone()).send().await.context("IQAir request failed")?;
+	let blocked = response.headers().get("x-vercel-mitigated").is_some_and(|value| value == "challenge");
+	if blocked || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+		let delay = iqair_retry_after(response.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok()), SystemTime::now());
+		requests.limited_until = Some(Instant::now() + delay);
+		requests.blocked = blocked;
+		requests.cached = None;
+		return Err(IqairRateLimited { delay, blocked }.into());
+	}
+	let response = response.error_for_status().context("IQAir returned an error")?;
+	let data = parse_air_quality(&response.text().await.context("Invalid IQAir response")?)?;
+	requests.limited_until = None;
+	requests.blocked = false;
+	requests.cached = Some((url, Instant::now(), data.clone()));
+	Ok(data)
 }
 
 async fn fetch_weather(settings: &SettingsValue) -> Result<WeatherData> {
@@ -251,7 +337,10 @@ async fn fetch_weather(settings: &SettingsValue) -> Result<WeatherData> {
 		.query(&[
 			("latitude", latitude.to_string()),
 			("longitude", longitude.to_string()),
-			("current", "temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability".to_owned()),
+			("current", "temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m".to_owned()),
+			("hourly", "precipitation_probability".to_owned()),
+			("timeformat", "unixtime".to_owned()),
+			("wind_speed_unit", "kmh".to_owned()),
 			("timezone", "auto".to_owned()),
 			("forecast_days", "1".to_owned()),
 		])
@@ -263,13 +352,24 @@ async fn fetch_weather(settings: &SettingsValue) -> Result<WeatherData> {
 		.json()
 		.await
 		.context("invalid Open-Meteo response")?;
+	parse_weather(&payload)
+}
+
+fn parse_weather(payload: &Value) -> Result<WeatherData> {
 	let current = payload.get("current").ok_or_else(|| anyhow!("weather data is missing"))?;
+	let rain = (|| {
+		let now = current.get("time")?.as_i64()?;
+		let times = payload.pointer("/hourly/time")?.as_array()?;
+		let index = times.iter().position(|time| time.as_i64().is_some_and(|time| now >= time && now.saturating_sub(time) < 3600))?;
+		number(payload.pointer("/hourly/precipitation_probability")?.get(index)).filter(|value| (0.0..=100.0).contains(value))
+	})();
 	Ok(WeatherData {
 		temperature: number(current.get("temperature_2m")).ok_or_else(|| anyhow!("temperature is missing"))?.round() as i16,
 		apparent: number(current.get("apparent_temperature")).unwrap_or_default().round() as i16,
+		wind_kph: number(current.get("wind_speed_10m")).filter(|value| *value >= 0.0),
 		code: number(current.get("weather_code")).unwrap_or_default() as u8,
 		is_day: number(current.get("is_day")).unwrap_or(1.0) == 1.0,
-		precipitation: number(current.get("precipitation_probability")).unwrap_or_default().clamp(0.0, 100.0) as u8,
+		precipitation: rain.map(|value| value.round() as u8),
 	})
 }
 
@@ -290,10 +390,53 @@ mod tests {
 	}
 
 	#[test]
+	fn iqair_rate_limits_preserve_the_retry_deadline() {
+		let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_445_412_480);
+		for (header, seconds) in [(None, 900), (Some("120"), 120), (Some("Wed, 21 Oct 2015 07:30:00 GMT"), 120), (Some("invalid"), 900), (Some("0"), 60)] {
+			let delay = iqair_retry_after(header, now);
+			assert_eq!(delay.as_secs(), seconds, "header {header:?}");
+			let failure = Failure::from(anyhow::Error::new(IqairRateLimited { delay, blocked: false }));
+			assert_eq!(failure.retry_after, Some(delay));
+			assert!(!failure.blocked);
+		}
+	}
+
+	#[test]
+	fn iqair_challenges_are_distinct_from_rate_limits() {
+		let error = anyhow::Error::new(IqairRateLimited {
+			delay: Duration::from_secs(900),
+			blocked: true,
+		})
+		.context("refresh failed");
+		let failure = Failure::from(error);
+		assert!(failure.blocked);
+		assert_eq!(failure.retry_after, Some(Duration::from_secs(900)));
+		assert!(failure.message.contains("Vercel challenge"));
+	}
+
+	#[test]
 	fn parses_the_iqair_badge_shape_used_by_the_source_widget() {
-		let html = r#"<div class="x aqi-legend-bg-green"><p> 42 </p><span>US AQI</span></div><p class="font-body-l-medium">Good</p>"#;
-		let parsed = parse_air_quality(html).unwrap();
-		assert_eq!(parsed.aqi, 42);
-		assert_eq!(parsed.level, "Good");
+		let legacy = r#"<div class="x aqi-legend-bg-green"><p>42</p><span>US AQI</span></div><p class="font-body-l-medium">Good</p>"#;
+		let current = r#"<h1>Air quality</h1><div class="aqi-legend-bg-yellow"><p>70<!-- -->*</p><span>US AQI⁺</span></div><p class="font-body-l-medium min-w-0">Moderate</p><img alt="weather condition icon"/><p>30<!-- -->°</p><img alt="wind direction icon"/><p>14 km/h</p><img alt="weather humid icon"/><p>57 %</p><h2>Hourly forecast</h2><img alt="weather condition icon"/><p>99°</p>"#;
+		let schema = r##"<p>999</p><span>US AQI</span><script type="application/ld+json">{"@graph":[{"@id":"https://www.iqair.com/example/#aqi-observation","variableMeasured":[{"unitText":"US AQI⁺","value":70},{"unitText":"µg/m³","value":19.3}]}]}</script>"##;
+		for (html, aqi, level, weather) in [
+			(legacy, 42, "Good", (None, None, None)),
+			(current, 70, "Moderate", (Some(30.0), Some(14.0), Some(57))),
+			(schema, 70, "", (None, None, None)),
+		] {
+			let parsed = parse_air_quality(html).unwrap();
+			assert_eq!((parsed.aqi, parsed.level.as_str()), (aqi, level));
+			assert_eq!((parsed.temperature, parsed.wind_kph, parsed.humidity), weather);
+		}
+	}
+
+	#[test]
+	fn rejects_unrelated_page_numbers_and_invalid_humidity() {
+		for html in [
+			r#"<p>999</p><span>US AQI</span><h2>Hourly forecast</h2><p>70</p>"#,
+			r#"<div class="aqi-legend-bg-yellow"><p>70*</p><span>US AQI⁺</span></div><p class="font-body-l-medium">Moderate</p><img alt="weather humid icon"/><p>101 %</p>"#,
+		] {
+			assert!(parse_air_quality(html).is_err());
+		}
 	}
 }
