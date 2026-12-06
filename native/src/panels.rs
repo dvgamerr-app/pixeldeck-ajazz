@@ -658,7 +658,7 @@ impl StartupEditor {
 				_ => {}
 			}
 			let succeeded = matches!(result, Ok(Ok(())));
-			if this
+			let update_failed = this
 				.update(cx, |this, cx| {
 					this.busy = false;
 					this.written |= succeeded;
@@ -669,8 +669,8 @@ impl StartupEditor {
 					});
 					cx.notify();
 				})
-				.is_err() && succeeded
-			{
+				.is_err();
+			if update_failed && succeeded {
 				recovery.0.resume_rendering(&recovery.1).await;
 			}
 		})
