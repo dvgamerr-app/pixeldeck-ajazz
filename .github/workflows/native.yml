@@ -23,10 +23,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust stable
+      - name: Install Rust formatter
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           components: rustfmt
 
       - name: Check formatting
