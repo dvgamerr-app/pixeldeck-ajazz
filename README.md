@@ -8,12 +8,12 @@
 
 Open-source desktop control software built specifically for Ajazz stream controllers.
 
-[![Latest release](https://img.shields.io/github/v/release/dvgamerr/pixeldeck-ajazz?style=flat-square&color=4f8cff)](https://github.com/dvgamerr/pixeldeck-ajazz/releases/latest)
-[![Checks](https://img.shields.io/github/actions/workflow/status/dvgamerr/pixeldeck-ajazz/native.yml?branch=main&style=flat-square&label=checks)](https://github.com/dvgamerr/pixeldeck-ajazz/actions/workflows/native.yml)
+[![Latest release](https://img.shields.io/github/v/release/dvgamerr-app/pixeldeck-ajazz?style=flat-square&color=4f8cff)](https://github.com/dvgamerr-app/pixeldeck-ajazz/releases/latest)
+[![Checks](https://img.shields.io/github/actions/workflow/status/dvgamerr-app/pixeldeck-ajazz/native.yml?branch=main&style=flat-square&label=checks)](https://github.com/dvgamerr-app/pixeldeck-ajazz/actions/workflows/native.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6d5dfc?style=flat-square)](LICENSE.md)
 [![Windows](https://img.shields.io/badge/platform-Windows-1f9d76?style=flat-square)](#installation)
 
-[Download](https://github.com/dvgamerr/pixeldeck-ajazz/releases/latest) · [Supported devices](#supported-devices) · [Build from source](#development) · [Report a bug](https://github.com/dvgamerr/pixeldeck-ajazz/issues)
+[Download](https://github.com/dvgamerr-app/pixeldeck-ajazz/releases/latest) · [Supported devices](#supported-devices) · [Build from source](#development) · [Report a bug](https://github.com/dvgamerr-app/pixeldeck-ajazz/issues)
 
 </div>
 
@@ -51,7 +51,7 @@ It started as a hard fork of [OpenDeck](https://github.com/nekename/OpenDeck) an
 
 ## Installation
 
-Download the newest package from [GitHub Releases](https://github.com/dvgamerr/pixeldeck-ajazz/releases/latest).
+Download the newest package from [GitHub Releases](https://github.com/dvgamerr-app/pixeldeck-ajazz/releases/latest).
 
 ### Windows
 
@@ -83,7 +83,7 @@ The inspector saves changes immediately. Renamed and deleted profiles are also u
 ### Run locally
 
 ```bash
-git clone https://github.com/dvgamerr/pixeldeck-ajazz.git
+git clone https://github.com/dvgamerr-app/pixeldeck-ajazz.git
 cd pixeldeck-ajazz
 cargo run --manifest-path native/Cargo.toml
 ```
