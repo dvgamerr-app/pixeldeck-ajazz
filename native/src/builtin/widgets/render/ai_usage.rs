@@ -2,7 +2,7 @@
 //! Uses the same pixel font, palette and 29/88/147 column grid as the System Monitor dial.
 //! Text below size 9 cannot be read on the device, so nothing here goes smaller.
 
-use crate::builtin::pixel::{data_uri, text_path, text_width};
+use crate::builtin::pixel::{data_uri, fit_text_path as fit, text_path};
 use crate::usage::{Limit, Provider, Summary};
 
 const WHITE: &str = "#f8fafc";
@@ -10,18 +10,6 @@ const MUTED: &str = "#8c9aaa";
 const RED: &str = "#ff3155";
 const YELLOW: &str = "#facc15";
 const ROW: u8 = 56;
-const MIN_SIZE: f32 = 9.0;
-
-/// Shrinks text that would overflow its column, never below the readable minimum.
-fn fit(value: &str, center: f32, baseline: u8, size: u8, width: f32, fill: &str) -> String {
-	let measured = text_width(value, size);
-	let size = if measured > width {
-		(f32::from(size) * width / measured).floor().max(MIN_SIZE) as u8
-	} else {
-		size
-	};
-	text_path(value, center, baseline, size, fill)
-}
 
 fn canvas(content: &str) -> String {
 	data_uri(&format!(

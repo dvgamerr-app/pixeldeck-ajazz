@@ -12,7 +12,20 @@ pub fn text_path(text: &str, center: f32, baseline: u8, size: u8, fill: &str) ->
 	svg_text::text_path(&PIXELOID, text, svg_text::Placement { center, baseline, size }, fill)
 }
 
-#[allow(dead_code)]
+/// Smallest size that can still be read on the real hardware.
+pub const MIN_SIZE: u8 = 9;
+
 pub fn text_width(text: &str, size: u8) -> f32 {
 	svg_text::text_width(&PIXELOID, text, size)
+}
+
+/// Shrinks text that would be wider than `width`, never below [`MIN_SIZE`].
+pub fn fit_text_path(text: &str, center: f32, baseline: u8, size: u8, width: f32, fill: &str) -> String {
+	let measured = text_width(text, size);
+	let size = if measured > width {
+		((f32::from(size) * width / measured).floor() as u8).max(MIN_SIZE)
+	} else {
+		size
+	};
+	text_path(text, center, baseline, size, fill)
 }
