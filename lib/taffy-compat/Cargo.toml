@@ -1,0 +1,10 @@
+[package]
+name = "taffy"
+version = "0.9.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+# A distinct source lets Cargo resolve this alongside GPUI's exact 0.9.0 pin.
+taffy-upstream = { package = "taffy", git = "https://github.com/DioxusLabs/taffy", rev = "8f30e394106af09dbf131d184e3cff25d20cc207" }
