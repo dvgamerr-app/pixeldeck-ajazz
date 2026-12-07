@@ -1,7 +1,11 @@
 # Lets `cargo run` / `cargo test` work from the repository root.
 [workspace]
 resolver = "3"
-members = ["native"]
+members = ["native", "lib/taffy-compat"]
 default-members = ["native"]
 # The driver keeps its own workspace (with its examples).
 exclude = ["lib/ajazz-sdk"]
+
+# GPUI pins 0.9.0; forward its API to the patched dependency chain.
+[patch.crates-io]
+taffy = { path = "lib/taffy-compat" }
