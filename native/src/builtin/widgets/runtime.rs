@@ -168,9 +168,17 @@ fn request_key(kind: ActionKind, settings: &SettingsValue) -> String {
 	match kind {
 		ActionKind::Gold => "gold".to_owned(),
 		ActionKind::Currency => format!("{}:{}", setting_string(settings, "from", "USD").to_uppercase(), setting_string(settings, "to", "THB").to_uppercase()),
-		ActionKind::AirQuality => setting_string(settings, "url", "https://www.iqair.com/th-en/thailand/bangkok/nong-khaem"),
+		ActionKind::AirQuality => {
+			let api_key = setting_string(settings, "apiKey", "");
+			if api_key.is_empty() {
+				setting_string(settings, "url", "https://www.iqair.com/th-en/thailand/bangkok/nong-khaem")
+			} else {
+				serde_json::json!([api_key, settings.get("lat"), settings.get("lon")]).to_string()
+			}
+		}
 		ActionKind::Weather => format!("{}:{}", setting_string(settings, "lat", "13.72"), setting_string(settings, "lon", "100.41")),
 		ActionKind::WorkHours => "work-hours".to_owned(),
+		ActionKind::AiLimitUsage => "all-ai".to_owned(),
 		ActionKind::Stock => format!(
 			"{}:{}:{}:{}",
 			setting_string(settings, "symbol", "AAPL").to_uppercase(),
@@ -211,6 +219,7 @@ async fn finish(context: String, generation: u64, result: Result<WidgetData, Fai
 	let image = {
 		let mut runtime = RUNTIME.lock().unwrap();
 		let mut cache_update = None;
+		let mut cache_remove = None;
 		let image = {
 			let Some(entry) = runtime.entries.get_mut(&context) else {
 				return;
@@ -227,6 +236,25 @@ async fn finish(context: String, generation: u64, result: Result<WidgetData, Fai
 					cache_update = Some((cache_key(entry.kind, &entry.settings), data.clone()));
 					entry.data = Some(data);
 					Some(image)
+				}
+				Err(failure) if entry.kind == ActionKind::AirQuality && failure.local_quota => {
+					entry.next_due = Instant::now() + failure.retry_after.unwrap_or(Duration::from_secs(61));
+					log::info!("IQAir refresh deferred for {context}: {}", failure.message);
+					entry.data.is_none().then(|| render::error("IQAir quota: waiting"))
+				}
+				Err(failure) if entry.kind == ActionKind::AirQuality => {
+					entry.unreachable_since = entry.unreachable_since.saturating_add(1);
+					entry.next_due = Instant::now() + retry_delay(entry.kind, &entry.settings, entry.unreachable_since).max(failure.retry_after.unwrap_or_default());
+					cache_remove = Some(cache_key(entry.kind, &entry.settings));
+					entry.data = None;
+					log::warn!("IQAir refresh failed for {context}: {}", failure.message);
+					Some(render::error(if failure.blocked {
+						"IQAir client blocked"
+					} else if failure.retry_after.is_some() {
+						"IQAir rate limited"
+					} else {
+						"IQAir unavailable"
+					}))
 				}
 				Err(failure) if failure.unreachable => {
 					entry.unreachable_since = entry.unreachable_since.saturating_add(1);
@@ -251,6 +279,9 @@ async fn finish(context: String, generation: u64, result: Result<WidgetData, Fai
 		};
 		if let Some((key, data)) = cache_update {
 			cache_data(&mut runtime, key, data);
+		}
+		if let Some(key) = cache_remove {
+			runtime.cache.remove(&key);
 		}
 		image
 	};
@@ -322,6 +353,47 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn quota_wait_keeps_the_last_air_quality_reading_and_cache() {
+		let _exclusive = EXCLUSIVE.lock();
+		let settings = json!({ "apiKey": "test-key" });
+		let data = WidgetData::AirQuality(crate::builtin::widgets::model::AirQualityData {
+			aqi: 66,
+			level: String::new(),
+			temperature: Some(31.0),
+			wind_kph: Some(11.016),
+			humidity: Some(51),
+		});
+		let shown = render::widget(ActionKind::AirQuality, &data, &settings);
+		{
+			let mut runtime = RUNTIME.lock().unwrap();
+			cache_data(&mut runtime, cache_key(ActionKind::AirQuality, &settings), data.clone());
+			runtime.entries.insert(
+				"quota-wait".to_owned(),
+				Entry {
+					kind: ActionKind::AirQuality,
+					settings: settings.clone(),
+					generation: 0,
+					next_due: Instant::now(),
+					busy: true,
+					unreachable_since: 0,
+					data: Some(data),
+					last_image: Some(shown.clone()),
+				},
+			);
+		}
+		let failure = Failure::from(anyhow::Error::new(crate::builtin::widgets::iqair_quota::Limited(Duration::from_secs(600))));
+		assert!(failure.local_quota);
+		let before = Instant::now();
+		finish("quota-wait".to_owned(), 0, Err(failure)).await;
+		let mut runtime = RUNTIME.lock().unwrap();
+		let entry = runtime.entries.remove("quota-wait").unwrap();
+		assert!(entry.data.is_some());
+		assert_eq!(entry.last_image.as_deref(), Some(shown.as_str()));
+		assert!(entry.next_due >= before + Duration::from_secs(600));
+		assert!(cached_data(&mut runtime, &cache_key(ActionKind::AirQuality, &settings)).is_some());
+	}
+
+	#[tokio::test]
 	async fn an_unreachable_source_leaves_the_current_frame_alone() {
 		let _exclusive = EXCLUSIVE.lock();
 		let settings = json!({ "from": "USD", "to": "THB", "interval": 10_000 });
@@ -335,8 +407,11 @@ mod tests {
 			&settings,
 		);
 		let offline = Failure {
+			local_quota: false,
 			message: "connection refused".to_owned(),
 			unreachable: true,
+			retry_after: None,
+			blocked: false,
 		};
 
 		for (context, data) in [

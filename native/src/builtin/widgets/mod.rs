@@ -1,7 +1,7 @@
-//! The Widgets actions, formerly the `com.dvgamerr.widgets` plugin.
-//! The handlers below are the plugin's `main.rs` dispatch, unchanged apart from the entry points.
+//! Built-in Widgets actions, including the AI quota dial.
 
 mod fetch;
+mod iqair_quota;
 mod local;
 mod model;
 mod platform;
@@ -30,6 +30,11 @@ pub async fn key_up(event: &Event) {
 	let result = match kind {
 		ActionKind::Gold => open_url("https://www.tradingview.com/symbols/XAUUSD/".to_owned()).await,
 		ActionKind::Currency | ActionKind::Stock | ActionKind::AirQuality | ActionKind::Weather => {
+			runtime::refresh(&instance.instance_id);
+			Ok(())
+		}
+		ActionKind::AiLimitUsage => {
+			crate::usage::invalidate_dial_snapshot().await;
 			runtime::refresh(&instance.instance_id);
 			Ok(())
 		}

@@ -42,22 +42,22 @@ pub mod colour {
 	}
 
 	pub fn app() -> u32 {
-		pick(0x16171a, 0xf4f4f6)
+		pick(0x0a0a0c, 0xf4f4f6)
 	}
 	pub fn panel() -> u32 {
-		pick(0x1e1f23, 0xffffff)
+		pick(0x121214, 0xffffff)
 	}
 	pub fn raised() -> u32 {
-		pick(0x2a2b30, 0xe9e9ee)
+		pick(0x1c1c20, 0xe9e9ee)
 	}
 	pub fn border() -> u32 {
-		pick(0x34353b, 0xd4d4da)
+		pick(0x2b2b31, 0xd4d4da)
 	}
 	pub fn text() -> u32 {
-		pick(0xe6e6e9, 0x1c1c21)
+		pick(0xececef, 0x1c1c21)
 	}
 	pub fn muted() -> u32 {
-		pick(0x9a9ba3, 0x62636b)
+		pick(0x8c8c95, 0x62636b)
 	}
 	pub const ACCENT: u32 = 0x4f8cff;
 	pub const DANGER: u32 = 0xe5484d;

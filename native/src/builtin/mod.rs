@@ -75,7 +75,7 @@ async fn discord_event(event: &Event, action_event: ActionEvent<'_>) {
 pub async fn input(event: &Event, input: Input) {
 	if is_starterpack(event.kind) {
 		starterpack::input(event, input).await;
-	} else if is_widget(event.kind) && input == Input::KeyUp {
+	} else if is_widget(event.kind) && matches!(input, Input::KeyUp | Input::DialUp) {
 		widgets::key_up(event).await;
 	} else if is_discord(event.kind) {
 		let action_event = match input {

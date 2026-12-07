@@ -1,9 +1,12 @@
+mod ai_usage;
+mod weather_icons;
+
 use jiff::{civil::Weekday, ZonedDateTime};
 use serde_json::Value as SettingsValue;
 
 use crate::builtin::widgets::{
 	model::{setting_i64, setting_string, ActionKind, AirQualityData, CurrencyData, GoldData, StockData, WeatherData, WidgetData},
-	pixel::{data_uri, text_path},
+	pixel::{data_uri, fit_text_path, text_path, MIN_SIZE},
 };
 
 const CYAN: &str = "#20e3ff";
@@ -63,6 +66,9 @@ fn signed_number_2(value: f64) -> String {
 }
 
 fn status(kind: ActionKind, status: &str, accent: &str) -> String {
+	if kind == ActionKind::AiLimitUsage {
+		return ai_usage::status(status);
+	}
 	let label = match kind {
 		ActionKind::Gold => "GOLD",
 		ActionKind::Currency => "FX RATE",
@@ -96,7 +102,7 @@ pub fn error(message: &str) -> String {
 		"{}{}{}",
 		text_path("!", 72.0, 70, 44, RED),
 		text_path(label, 72.0, 101, 13, RED),
-		text_path(&clipped(message, 22).to_uppercase(), 72.0, 122, 7, MUTED),
+		fit_text_path(&clipped(message, 18).to_uppercase(), 72.0, 124, 10, 132.0, MUTED),
 	);
 	shell(RED, &content)
 }
@@ -107,8 +113,9 @@ pub fn widget(kind: ActionKind, data: &WidgetData, settings: &SettingsValue) -> 
 		(ActionKind::Currency, WidgetData::Currency(data)) => currency(data),
 		(ActionKind::Stock, WidgetData::Stock(data)) => stock(data),
 		(ActionKind::AirQuality, WidgetData::AirQuality(data)) => air_quality(data),
-		(ActionKind::Weather, WidgetData::Weather(data)) => weather(data),
+		(ActionKind::Weather, WidgetData::Weather(data)) => weather(data, settings),
 		(ActionKind::WorkHours, WidgetData::WorkHours) => work_hours(settings, &ZonedDateTime::now()),
+		(ActionKind::AiLimitUsage, WidgetData::AiUsage(data)) => ai_usage::image(data),
 		_ => error("invalid response"),
 	}
 }
@@ -119,11 +126,10 @@ fn gold(data: &GoldData, settings: &SettingsValue) -> String {
 	let value = number_2(price);
 	let size = if value.len() > 9 { 22 } else { 29 };
 	let content = format!(
-		"{}{}{}{}",
-		text_path(&format!("GOLD {currency}"), 72.0, 36, 13, YELLOW),
-		text_path(&value, 72.0, 83, size, WHITE),
-		text_path("SPOT / TROY OZ", 72.0, 107, 9, MUTED),
-		text_path("PRESS: XAUUSD", 72.0, 126, 7, "#586576"),
+		"{}{}{}",
+		text_path(&format!("GOLD {currency}"), 72.0, 38, 13, YELLOW),
+		text_path(&value, 72.0, 88, size, WHITE),
+		text_path("SPOT / TROY OZ", 72.0, 116, 10, MUTED),
 	);
 	shell(YELLOW, &content)
 }
@@ -132,11 +138,10 @@ fn currency(data: &CurrencyData) -> String {
 	let accent = if data.change_percent >= 0.0 { GREEN } else { RED };
 	let value = number_2(data.price);
 	let content = format!(
-		"{}{}{}{}",
-		text_path(&data.pair, 72.0, 37, 15, CYAN),
-		text_path(&value, 72.0, 82, 29, WHITE),
-		text_path(&signed(data.change_percent, 2), 72.0, 111, 15, accent),
-		text_path("PRESS TO REFRESH", 72.0, 129, 7, "#586576"),
+		"{}{}{}",
+		text_path(&data.pair, 72.0, 40, 15, CYAN),
+		text_path(&value, 72.0, 88, 29, WHITE),
+		text_path(&signed(data.change_percent, 2), 72.0, 121, 15, accent),
 	);
 	shell(CYAN, &content)
 }
@@ -154,12 +159,11 @@ fn stock(data: &StockData) -> String {
 		.unwrap_or_else(|| signed(data.change_percent, 2));
 	let open = data.open.map(|value| format!("OPEN {}", number_2(value))).unwrap_or_else(|| "OPEN --".to_owned());
 	let content = format!(
-		"{}{}{}{}{}",
-		text_path(&title, 72.0, 32, 13, accent),
-		text_path(&number_2(data.price), 72.0, 73, 28, WHITE),
-		text_path(&open, 72.0, 96, 9, MUTED),
-		text_path(&secondary, 72.0, 118, 13, accent),
-		text_path("YAHOO FINANCE", 72.0, 132, 6, "#586576"),
+		"{}{}{}{}",
+		text_path(&title, 72.0, 34, 13, accent),
+		text_path(&number_2(data.price), 72.0, 77, 28, WHITE),
+		text_path(&open, 72.0, 101, 10, MUTED),
+		text_path(&secondary, 72.0, 125, 13, accent),
 	);
 	shell(accent, &content)
 }
@@ -184,12 +188,31 @@ fn air_quality(data: &AirQualityData) -> String {
 	};
 	let content = format!(
 		"{}{}{}{}",
-		text_path("US AQI", 72.0, 35, 13, MUTED),
-		text_path(&data.aqi.to_string(), 72.0, 91, 45, accent),
-		text_path(&level, 72.0, 117, 11, accent),
-		text_path("PRESS TO REFRESH", 72.0, 132, 6, "#586576"),
+		text_path("IQAIR / US AQI", 72.0, 31, 10, MUTED),
+		text_path(&data.aqi.to_string(), 72.0, 78, 39, accent),
+		text_path(&level, 72.0, 98, 10, accent),
+		aqi_weather(data),
 	);
 	shell(accent, &content)
+}
+
+fn aqi_weather(data: &AirQualityData) -> String {
+	let number = |value: Option<f64>| {
+		value
+			.map(|value| if value.fract() == 0.0 { format!("{value:.0}") } else { format!("{value:.1}") })
+			.unwrap_or_else(|| "--".into())
+	};
+	let temperature = format!("{}°", number(data.temperature));
+	let wind = number(data.wind_kph);
+	let humidity = data.humidity.map(|value| format!("{value}%")).unwrap_or_else(|| "--%".into());
+	let label = |value: &str, center, size| fit_text_path(value, center, 137, size, 46.0, WHITE);
+	format!(
+		r##"<path d="M8 107h128" stroke="#27313d"/><path d="M22 112v7a3 3 0 1 0 4 0v-7a2 2 0 0 0-4 0Z" fill="none" stroke="#a7b0c0" stroke-width="1.5"/>{}<path d="M120 110c-1 3-4 6-4 9a4 4 0 0 0 8 0c0-3-3-6-4-9Z" fill="#38bdf8"/>{}{}{}"##,
+		wind_icon(63.0, 109, 18),
+		label(&temperature, 24.0, 10),
+		label(&wind, 72.0, 10),
+		label(&humidity, 120.0, 10),
+	)
 }
 
 fn weather_description(code: u8) -> &'static str {
@@ -204,32 +227,99 @@ fn weather_description(code: u8) -> &'static str {
 	}
 }
 
-fn weather_icon(data: &WeatherData) -> String {
-	let sky = if data.is_day { YELLOW } else { "#a78bfa" };
-	let precipitation = matches!(data.code, 51..=67 | 80..=82 | 95..=99);
-	let cloud = matches!(data.code, 1..=3 | 45 | 48 | 51..=99);
-	let mut icon = format!(r##"<circle cx="43" cy="57" r="17" fill="none" stroke="{sky}" stroke-width="6"/>"##);
-	if cloud {
-		icon.push_str(r##"<path d="M37 78h55c13 0 13-19 1-20-4-17-29-18-35-3-14-4-25 5-21 23z" fill="#172d3a" stroke="#20e3ff" stroke-width="5"/>"##);
-	}
-	if precipitation {
-		icon.push_str(r##"<path d="M49 88l-5 10M67 88l-5 10M85 88l-5 10" stroke="#20e3ff" stroke-width="4"/>"##);
-	}
-	icon
+fn wind_icon(x: f32, y: u8, size: u8) -> String {
+	let svg = include_str!("../../../assets/icons/weather/ic-wind-s-sm-solid-weather-dk-gray-24.svg");
+	let body = svg.split_once('>').expect("bundled wind SVG has a root element").1;
+	let body = body.rsplit_once("</svg>").expect("bundled wind SVG has a closing element").0;
+	format!(r#"<svg x="{x}" y="{y}" width="{size}" height="{size}" viewBox="0 0 24 24" shape-rendering="geometricPrecision">{body}</svg>"#)
 }
 
-fn weather(data: &WeatherData) -> String {
-	let description = weather_description(data.code);
+fn weather_label(key: &str, label: &str, center: f32, baseline: u8, size: u8) -> String {
+	if key != "wind" {
+		return text_path(label, center, baseline, size, MUTED);
+	}
+	let icon_size = size + 4;
+	let width = super::pixel::text_width(label, size);
+	let left = center - (width + f32::from(icon_size) + 2.0) / 2.0;
+	format!(
+		"{}{}",
+		wind_icon(left, baseline.saturating_sub(size + 2), icon_size),
+		text_path(label, center + f32::from(icon_size + 2) / 2.0, baseline, size, MUTED)
+	)
+}
+
+fn weather_icon(data: &WeatherData, x: u8, y: u8, size: u8) -> String {
+	let svg = weather_icons::icon(data.code, data.is_day);
+	let body = svg.split_once('>').expect("bundled weather SVG has a root element").1;
+	let body = body.rsplit_once("</svg>").expect("bundled weather SVG has a closing element").0;
+	format!(r#"<svg x="{x}" y="{y}" width="{size}" height="{size}" viewBox="0 0 32 32" shape-rendering="geometricPrecision">{body}</svg>"#)
+}
+
+fn weather(data: &WeatherData, settings: &SettingsValue) -> String {
+	let enabled = |key| settings.get(key).and_then(serde_json::Value::as_bool).unwrap_or(true);
+	let wind = data.wind_kph.map(|value| format!("{value:.0}")).unwrap_or_else(|| "--".into());
+	let readings = [
+		("temperature", "TEMP", format!("{}°", data.temperature), "C", "showTemperature"),
+		("apparent", "FEELS", format!("{}°", data.apparent), "C", "showApparent"),
+		("wind", "WIND", wind, "km/h", "showWind"),
+		("rain", "RAIN", data.precipitation.map(|value| value.to_string()).unwrap_or_else(|| "--".into()), "%", "showRain"),
+	];
+	let primary_key = setting_string(settings, "primary", "temperature");
+	let primary = readings.iter().find(|reading| reading.0 == primary_key).unwrap_or(&readings[0]);
 	let accent = if matches!(data.code, 95..=99) { MAGENTA } else { CYAN };
-	let content = format!(
-		"{}{}{}{}{}",
-		weather_icon(data),
-		text_path(&format!("{} C", data.temperature), 105.0, 54, 22, WHITE),
-		text_path(&format!("FEELS {} C", data.apparent), 105.0, 73, 8, MUTED),
-		text_path(description, 72.0, 116, 13, accent),
-		text_path(&format!("RAIN {}%", data.precipitation), 72.0, 132, 7, "#586576"),
-	);
-	shell(accent, &content)
+	let extras: Vec<_> = readings.iter().filter(|reading| reading.0 != primary.0 && enabled(reading.4)).collect();
+	let icon = enabled("showIcon");
+	let condition = enabled("showCondition");
+	let fit = fit_text_path;
+	let mut content = String::new();
+	if extras.is_empty() {
+		if icon {
+			content.push_str(&weather_icon(data, 9, 32, 62));
+			content.push_str(&weather_label(primary.0, primary.1, 105.0, 38, 10));
+			content.push_str(&fit(&primary.2, 105.0, 78, 40, 64.0, WHITE));
+			content.push_str(&text_path(primary.3, 105.0, 99, 10, accent));
+			if condition {
+				content.push_str(&fit(weather_description(data.code), 40.0, 109, 10, 68.0, accent));
+			}
+		} else {
+			content.push_str(&weather_label(primary.0, primary.1, 66.0, 33, 10));
+			content.push_str(&fit(&primary.2, 61.0, 91, 60, 102.0, WHITE));
+			content.push_str(&fit(primary.3, 122.0, 85, 10, 32.0, accent));
+			if condition {
+				content.push_str(&text_path(weather_description(data.code), 72.0, 116, 10, accent));
+			}
+		}
+	} else {
+		// Keep all readings above the hardware's obscured lower edge, with extras beside the main value.
+		content.push_str(&weather_label(primary.0, primary.1, 42.0, if icon { 19 } else { 42 }, 10));
+		if icon {
+			content.push_str(&weather_icon(data, 14, 25, 56));
+		}
+		if condition {
+			content.push_str(&fit(weather_description(data.code), 42.0, if icon { 87 } else { 110 }, 10, 74.0, accent));
+		}
+		content.push_str(&fit(
+			&format!("{} {}", primary.2, primary.3),
+			42.0,
+			if icon { 117 } else { 84 },
+			if icon { 30 } else { 36 },
+			76.0,
+			WHITE,
+		));
+		for (index, reading) in extras.iter().enumerate() {
+			let (label_y, value_y, size) = match extras.len() {
+				1 => (59, 88, 24),
+				2 => (39 + index as u8 * 51, 66 + index as u8 * 51, 22),
+				_ => (28 + index as u8 * 36, 47 + index as u8 * 36, 18),
+			};
+			content.push_str(&weather_label(reading.0, reading.1, 110.0, label_y, MIN_SIZE));
+			content.push_str(&fit(&format!("{} {}", reading.2, reading.3), 110.0, value_y, size, 60.0, WHITE));
+		}
+	}
+
+	data_uri(&format!(
+		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" fill="#000"/>{content}</svg>"##
+	))
 }
 
 fn work_hours(settings: &SettingsValue, now: &ZonedDateTime) -> String {
@@ -254,8 +344,8 @@ fn work_hours(settings: &SettingsValue, now: &ZonedDateTime) -> String {
 		text_path(if working { "WORK" } else { "REST" }, 72.0, 33, 12, accent),
 		text_path(&now.strftime("%H:%M").to_string(), 72.0, 80, 34, WHITE),
 		text_path(&day, 72.0, 100, 10, MUTED),
-		text_path(&format!("{start:02}:00"), 29.0, 130, 7, "#586576"),
-		text_path(&format!("{end:02}:00"), 115.0, 130, 7, "#586576"),
+		text_path(&format!("{start:02}:00"), 34.0, 133, 10, MUTED),
+		text_path(&format!("{end:02}:00"), 110.0, 133, 10, MUTED),
 	);
 	shell(accent, &content)
 }
@@ -270,11 +360,10 @@ pub fn powershell(settings: &SettingsValue, status: &str) -> String {
 		_ => (CYAN, "READY"),
 	};
 	let content = format!(
-		"{}{}{}{}",
-		text_path("PS >", 72.0, 39, 17, accent),
-		text_path(&clipped(&script.to_uppercase(), 17), 72.0, 78, 15, WHITE),
-		text_path(badge, 72.0, 108, 12, accent),
-		text_path("PRESS TO RUN", 72.0, 129, 7, "#586576"),
+		"{}{}{}",
+		text_path("PS >", 72.0, 42, 17, accent),
+		fit_text_path(&clipped(&script.to_uppercase(), 17), 72.0, 84, 15, 128.0, WHITE),
+		text_path(badge, 72.0, 120, 12, accent),
 	);
 	shell(accent, &content)
 }

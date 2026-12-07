@@ -15,6 +15,7 @@ mod render;
 mod startup;
 mod store;
 mod ui;
+mod usage;
 
 use crate::core::Core;
 use crate::store::Store;
@@ -78,7 +79,7 @@ pub fn restart(cx: &mut App) {
 }
 
 /// Open the main window around the long-lived workspace.
-fn open_main_window(workspace: &Entity<Workspace>, cx: &mut App) {
+fn open_main_window(workspace: &Entity<Workspace>, has_tray: bool, cx: &mut App) {
 	let width = ui::minimum_width(DEFAULT_COLUMNS, DEFAULT_ENCODERS);
 	let bounds = Bounds::centered(None, size(px(width), px(760.0)), cx);
 	let options = WindowOptions {
@@ -90,19 +91,42 @@ fn open_main_window(workspace: &Entity<Workspace>, cx: &mut App) {
 		}),
 		..Default::default()
 	};
+	let closing = workspace.clone();
 	let workspace = workspace.clone();
-	if let Err(error) = cx.open_window(options, |window, cx| cx.new(|cx| gpui_component::Root::new(workspace, window, cx))) {
+	if let Err(error) = cx.open_window(options, move |window, cx| {
+		window.on_window_should_close(cx, move |window, cx| {
+			if has_tray && closing.read(cx).settings().background {
+				match desktop::set_window_visible(window, false) {
+					Ok(()) => false,
+					Err(error) => {
+						log::warn!("Failed to hide the main window: {error:#}");
+						true
+					}
+				}
+			} else {
+				true
+			}
+		});
+		cx.new(|cx| gpui_component::Root::new(workspace, window, cx))
+	}) {
 		log::error!("Failed to open the main window: {error:#}");
 	}
 }
 
-/// Bring the main window to the front, reopening it if it was closed to the tray.
-fn show_main_window(workspace: &Entity<Workspace>, cx: &mut App) {
+/// Restore the main window from the tray or taskbar and bring it to the front.
+fn show_main_window(workspace: &Entity<Workspace>, has_tray: bool, cx: &mut App) {
 	match cx.windows().first().copied() {
 		Some(window) => {
-			let _ = window.update(cx, |_, window, _| window.activate_window());
+			let restored = window.update(cx, |_, window, _| {
+				desktop::set_window_visible(window, true)?;
+				window.activate_window();
+				Ok(())
+			});
+			if let Err(error) = restored.and_then(|result| result) {
+				log::warn!("Failed to restore the main window: {error:#}");
+			}
 		}
-		None => open_main_window(workspace, cx),
+		None => open_main_window(workspace, has_tray, cx),
 	}
 	cx.activate(true);
 }
@@ -185,6 +209,10 @@ fn hardware_check(runtime: &tokio::runtime::Runtime) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
+	let mut arguments = std::env::args().skip(1);
+	if arguments.next().as_deref() == Some("--pixeldeck-usage-hook") {
+		return usage::collect(&arguments.next().ok_or_else(|| anyhow::anyhow!("Missing usage collector provider"))?);
+	}
 	if std::env::args().any(|argument| argument == "--hardware-check") {
 		let store = Store::new(Store::default_root()?);
 		init_logging(&store);
@@ -221,8 +249,6 @@ fn main() -> anyhow::Result<()> {
 	Application::new().run(move |cx: &mut App| {
 		gpui_component::init(cx);
 		let workspace = cx.new(|_| Workspace::new(core.clone(), handle));
-		open_main_window(&workspace, cx);
-
 		// Kept alive for the life of the app.
 		let tray = match desktop::create_tray(desktop_tx) {
 			Ok(tray) => Some(tray),
@@ -231,6 +257,8 @@ fn main() -> anyhow::Result<()> {
 				None
 			}
 		};
+		let has_tray = tray.is_some();
+		open_main_window(&workspace, has_tray, cx);
 
 		// Drain core events into the workspace, in order.
 		let pump = workspace.clone();
@@ -247,18 +275,15 @@ fn main() -> anyhow::Result<()> {
 		cx.spawn(async move |cx| {
 			while let Some(command) = desktop_rx.recv().await {
 				let _ = cx.update(|cx| match command {
-					desktop::DesktopCommand::Show => show_main_window(&shown, cx),
+					desktop::DesktopCommand::Show => show_main_window(&shown, has_tray, cx),
 					desktop::DesktopCommand::Quit => cx.quit(),
 				});
 			}
 		})
 		.detach();
 
-		// Closing the window keeps the app in the tray when "Run in background" is on.
-		let closing = workspace.clone();
-		let has_tray = tray.is_some();
-		cx.on_window_closed(move |cx| {
-			if cx.windows().is_empty() && !(has_tray && closing.read(cx).settings().background) {
+		cx.on_window_closed(|cx| {
+			if cx.windows().is_empty() {
 				cx.quit();
 			}
 		})

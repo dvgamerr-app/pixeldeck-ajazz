@@ -76,6 +76,7 @@ Primary protocol reference:
 ## App architecture (`native/src`)
 
 - `main.rs`: single instance, Tokio runtime, GPUI app, tray, window lifecycle.
+- `usage.rs` + `usage/limits.rs`: native Codex/Claude hook collectors and quota snapshots; Settings installs/removes owned CLI entries. The collector argument exits before UI, logging and hardware startup. Claude transcript reads are incremental; preserve unrelated hooks and restore the original status line on uninstall.
 - `core.rs`: the state machine on Tokio. Owns device sessions, runs input through actions, renders, saves, and sends ordered `UiEvent` snapshots to the UI. Snapshots are sent while the sessions lock is held, so none arrives after `DeviceRemoved`.
 - `actions.rs`: Multi Action / Toggle Action routing (100 ms steps for Multi Action; Toggle cycles children).
 - `builtin/`: the former Starter Pack and Widgets plugins, compiled in. `builtin/openaction.rs` is a small in-process stand-in for the plugin SDK; action code reaches the core through `HostCommand`s.
@@ -90,6 +91,7 @@ Primary protocol reference:
 
 - Dark desktop workspace: toolbar on top, centred device canvas, action library sidebar on the right with device/profile selectors at its top.
 - Preserve the real AKP05E_552A geometry; the five-key row and four-zone strip stay aligned.
+- Device images (keys and touch zones) use the bundled Pixeloid Sans through `builtin::pixel`. Text at size 8 or smaller cannot be read on the real hardware, so anything the user must read uses size 9 or larger; drop the detail rather than shrinking it.
 - Minimum window width: `max(columns, encoders) * 132 + 392`.
 - The Keys/Dials tabs filter the library by the action's controllers.
 - Dropping an action checks that it supports the slot's controller before replacing what is there. Moves are only allowed between slots of the same controller.

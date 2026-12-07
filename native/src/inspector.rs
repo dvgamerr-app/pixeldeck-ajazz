@@ -301,7 +301,11 @@ impl Inspector {
 			},
 			FieldKind::Toggle => {
 				let key = field.key;
-				let checked = self.settings.get(key).and_then(Value::as_bool).unwrap_or(false);
+				let checked = self
+					.settings
+					.get(key)
+					.and_then(Value::as_bool)
+					.unwrap_or_else(|| self.target.kind == ActionKind::Weather && forms::defaults(self.target.kind).get(key).and_then(Value::as_bool).unwrap_or(false));
 				let entity = cx.entity().downgrade();
 				Switch::new(SharedString::from(format!("toggle-{key}")))
 					.checked(checked)

@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 
 use crate::builtin::starterpack::{
 	live::{self, LiveAction},
-	pixel::{data_uri, text_path},
+	pixel::{data_uri, fit_text_path, text_path, MIN_SIZE},
 };
 
 pub const ACTION: &str = "com.amansprojects.starterpack.systemmonitor";
@@ -293,28 +293,30 @@ fn metric_chart_fragment(history: &VecDeque<HistoryPoint>, metric: DisplayMetric
 
 fn full_image(snapshot: &MonitorSnapshot, history: &VecDeque<HistoryPoint>) -> String {
 	let headings = [
-		text_path("CPU", 29.0, 10, 8, "#20e3ff"),
-		text_path("GPU", 88.0, 10, 8, "#ff4fd8"),
-		text_path("RAM", 147.0, 10, 8, "#facc15"),
+		text_path("CPU", 29.0, 11, 9, "#20e3ff"),
+		text_path("GPU", 88.0, 11, 9, "#ff4fd8"),
+		text_path("RAM", 147.0, 11, 9, "#facc15"),
 	];
 	let values = [
-		text_path(&format!("{}%", snapshot.cpu), 29.0, 23, 11, "#f8fafc"),
-		text_path(&snapshot.gpu.map(|value| format!("{value}%")).unwrap_or_else(|| "--".to_owned()), 88.0, 22, 11, "#f8fafc"),
-		text_path(&format!("{}%", snapshot.memory), 147.0, 23, 11, "#f8fafc"),
+		text_path(&format!("{}%", snapshot.cpu), 29.0, 25, 12, "#f8fafc"),
+		text_path(&snapshot.gpu.map(|value| format!("{value}%")).unwrap_or_else(|| "--".to_owned()), 88.0, 25, 12, "#f8fafc"),
+		text_path(&format!("{}%", snapshot.memory), 147.0, 25, 12, "#f8fafc"),
 	];
-	let ram = text_path(
+	// Text below size 9 is unreadable on the device, so only two detail lines fit under the chart.
+	let ram = fit_text_path(
 		&format!("RAM {} / {} GB", gibibytes(snapshot.memory_used_mib()), gibibytes(snapshot.memory_total_mib)),
 		88.0,
-		83,
-		7,
+		88,
+		MIN_SIZE,
+		168.0,
 		"#dbeafe",
 	);
-	let free = text_path(&format!("FREE {} GB  LOAD {}%", gibibytes(snapshot.memory_available_mib), snapshot.memory), 88.0, 94, 7, "#cbd5e1");
-	let page = text_path(
+	let page = fit_text_path(
 		&format!("PAGE {} / {} GB", gibibytes(snapshot.pagefile_used_mib()), gibibytes(snapshot.pagefile_total_mib)),
 		88.0,
-		105,
-		7,
+		104,
+		MIN_SIZE,
+		168.0,
 		"#94a3b8",
 	);
 	let chart = chart_fragment(history).unwrap_or_default();
@@ -322,8 +324,8 @@ fn full_image(snapshot: &MonitorSnapshot, history: &VecDeque<HistoryPoint>) -> S
 		r##"<svg xmlns="http://www.w3.org/2000/svg" width="176" height="112" viewBox="0 0 176 112">
 <rect width="176" height="112" fill="#000"/>
 {}{}
-<svg x="2" y="27" width="172" height="43" viewBox="0 0 172 43">{chart}</svg>
-{ram}{free}{page}
+<svg x="2" y="31" width="172" height="43" viewBox="0 0 172 43">{chart}</svg>
+{ram}{page}
 </svg>"##,
 		headings.concat(),
 		values.concat(),

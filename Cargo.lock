@@ -5584,6 +5584,7 @@ dependencies = [
  "open",
  "os_pipe",
  "plotters",
+ "raw-window-handle",
  "regex",
  "reqwest",
  "resvg",

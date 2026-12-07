@@ -45,6 +45,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util", "macros", "rt"] }
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
 com-policy-config = "0.6"
 # com-policy-config 0.6 uses windows 0.61; keep one ABI-compatible windows version.
 windows = { version = "0.61.3", features = [
@@ -59,6 +60,7 @@ windows = { version = "0.61.3", features = [
 	"Win32_System_Threading",
 	"Win32_System_Variant",
 	"Win32_UI_Shell_PropertiesSystem",
+	"Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]

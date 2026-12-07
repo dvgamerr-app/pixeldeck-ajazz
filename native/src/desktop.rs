@@ -17,6 +17,32 @@ pub enum DesktopCommand {
 	Quit,
 }
 
+/// Change visibility without destroying the window or its editor state.
+pub fn set_window_visible(window: &gpui::Window, visible: bool) -> anyhow::Result<()> {
+	#[cfg(windows)]
+	{
+		use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+		use windows::Win32::Foundation::HWND;
+		use windows::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_HIDE, SW_SHOW};
+
+		let handle = HasWindowHandle::window_handle(window).map_err(|error| anyhow::anyhow!("Could not access the main window handle: {error}"))?;
+		let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+			anyhow::bail!("The main window has no Win32 handle");
+		};
+		let hwnd = HWND(handle.hwnd.get() as *mut std::ffi::c_void);
+		// SAFETY: GPUI owns this live window; the caller runs on its UI thread.
+		unsafe {
+			ShowWindowAsync(hwnd, if visible { SW_SHOW } else { SW_HIDE }).ok()?;
+		}
+		Ok(())
+	}
+	#[cfg(not(windows))]
+	{
+		let _ = (window, visible);
+		anyhow::bail!("Window visibility is only supported on Windows");
+	}
+}
+
 pub enum Instance {
 	/// This process is the only instance; keep the listener alive.
 	Primary(TcpListener),
@@ -95,7 +121,12 @@ pub fn create_tray(commands: mpsc::UnboundedSender<DesktopCommand>) -> anyhow::R
 
 	let icon = crate::render::app_icon(32);
 	let icon = Icon::from_rgba(icon.into_raw(), 32, 32)?;
-	Ok(TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("PixelDeck").with_icon(icon).build()?)
+	Ok(TrayIconBuilder::new()
+		.with_menu(Box::new(menu))
+		.with_menu_on_left_click(false)
+		.with_tooltip("PixelDeck — running in background")
+		.with_icon(icon)
+		.build()?)
 }
 
 /// Turn launch at login on or off to match the setting.

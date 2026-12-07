@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144" role="img" aria-labelledby="title">
+  <title id="title">AI Usage: Codex and Claude</title>
+  <rect width="144" height="144" fill="#000"/>
+  <path d="M29 24h65a9 9 0 0 1 9 9v25a9 9 0 0 1-9 9H51L35 79V67h-6a9 9 0 0 1-9-9V33a9 9 0 0 1 9-9Z" fill="#0b201c" stroke="#a2e5ce" stroke-width="4" stroke-linejoin="round"/>
+  <path d="m43 54 8-19 8 19m-13-6h10m14-13v19" fill="none" stroke="#a2e5ce" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M59 79h56a9 9 0 0 1 9 9v21a9 9 0 0 1-9 9h-6v10l-14-10H59a9 9 0 0 1-9-9V88a9 9 0 0 1 9-9Z" fill="#2a1b14" stroke="#efb691" stroke-width="4" stroke-linejoin="round"/>
+  <path d="m79 107 15-17" stroke="#efb691" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="78" cy="92" r="3" fill="#efb691"/>
+  <circle cx="96" cy="106" r="3" fill="#efb691"/>
+</svg>

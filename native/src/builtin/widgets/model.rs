@@ -12,6 +12,7 @@ pub enum ActionKind {
 	PowerShell,
 	Weather,
 	WorkHours,
+	AiLimitUsage,
 }
 
 impl ActionKind {
@@ -24,12 +25,16 @@ impl ActionKind {
 			"powershell" => Some(Self::PowerShell),
 			"weather" => Some(Self::Weather),
 			"work-hours" => Some(Self::WorkHours),
+			"ai-limit-usage" => Some(Self::AiLimitUsage),
 			_ => None,
 		}
 	}
 
 	pub fn scheduled(self) -> bool {
-		matches!(self, Self::Gold | Self::Currency | Self::Stock | Self::AirQuality | Self::Weather | Self::WorkHours)
+		matches!(
+			self,
+			Self::Gold | Self::Currency | Self::Stock | Self::AirQuality | Self::Weather | Self::WorkHours | Self::AiLimitUsage
+		)
 	}
 
 	pub fn refresh_interval(self, settings: &SettingsValue) -> Duration {
@@ -39,6 +44,7 @@ impl ActionKind {
 			Self::AirQuality => setting_u64(settings, "interval", 3_600_000).clamp(60_000, 86_400_000),
 			Self::Weather => setting_u64(settings, "interval", 1_800_000).clamp(300_000, 86_400_000),
 			Self::WorkHours => 60_000,
+			Self::AiLimitUsage => 5_000,
 			_ => 86_400_000,
 		};
 		Duration::from_millis(milliseconds)
@@ -72,15 +78,19 @@ pub struct StockData {
 pub struct AirQualityData {
 	pub aqi: u16,
 	pub level: String,
+	pub temperature: Option<f64>,
+	pub wind_kph: Option<f64>,
+	pub humidity: Option<u8>,
 }
 
 #[derive(Clone, Debug)]
 pub struct WeatherData {
 	pub temperature: i16,
 	pub apparent: i16,
+	pub wind_kph: Option<f64>,
 	pub code: u8,
 	pub is_day: bool,
-	pub precipitation: u8,
+	pub precipitation: Option<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +101,7 @@ pub enum WidgetData {
 	AirQuality(AirQualityData),
 	Weather(WeatherData),
 	WorkHours,
+	AiUsage(Vec<crate::usage::Summary>),
 }
 
 pub fn setting_string(settings: &SettingsValue, key: &str, fallback: &str) -> String {

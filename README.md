@@ -59,9 +59,25 @@ Download the newest package from [GitHub Releases](https://github.com/dvgamerr-a
 2. Run the installer (no administrator rights needed), connect the device, and launch PixelDeck.
 3. If Windows warns about an unsigned community build, verify that it came from this repository before continuing.
 
-Closing the window keeps PixelDeck in the tray when **Run in background** is on; use the tray menu to show or quit it.
+With **Run in background** on (the default), the close button hides PixelDeck from the taskbar while devices and actions keep running. Click the tray icon to restore the window, or right-click it for **Show PixelDeck** and **Quit**. With **Run in background** off, the close button exits the app.
 
 macOS and Linux are not supported by the native app yet.
+
+### Codex and Claude usage
+
+Open **Settings → AI Usage** and choose **Install** for Codex or Claude, then restart that CLI session. **Refresh usage** shows collected input/output/cache tokens and the latest provider-reported plan quota, with reset times and snapshot age. Token history starts when hooks are installed; it is not an account billing total.
+
+Codex quotas use the signed-in Codex CLI. Claude quotas come from its status line after an API response on a supported subscription; PixelDeck forwards an existing status line and restores it on **Uninstall**. Missing or unavailable quotas stay unknown. Usage stays on this machine, without saving prompts or assistant text. Uninstall removes only PixelDeck's hooks and keeps recorded usage.
+
+To put usage on the device, add **Dials → Widgets → AI Usage** to one touchscreen zone. That one dial shows **Codex and Claude together**, in separate provider rows, without selecting a provider. Each row shows the percentage left in each quota window, with the windows named under the provider (for example `5H | 7D`). It uses the same pixel font and column grid as the System Monitor dial. Claude quota is fetched by the installed hook after each reply, so it also works in the VS Code extension. Token counters remain in Settings. Previously saved Token Usage slots load as AI Usage, and old provider selections are ignored.
+
+The dial uses a borderless black background and updates every 5 seconds; pressing it or touching its screen refreshes the local snapshot. Codex quota requests are shared and limited to once per minute while the dial is visible. Unknown or expired quotas show `--`; old snapshots are dimmed and marked **old**. A provider with no data keeps its row and shows what needs attention, without hiding the other provider.
+
+The **Weather** action uses the 12 bundled [IQAir weather icons](https://api-docs.iqair.com/), matched to the weather condition and day/night. Icons are available offline. Choose the main reading (temperature, feels like, wind speed in km/h or rain chance) and toggle the icon, condition and additional readings independently in the action settings. The layout adapts to the selected readings: a large single value, a primary/secondary pair, or two/three detail columns.
+
+The **Air Quality** action accepts an IQAir Community API key and latitude/longitude in its options. It displays US AQI, the AQI category, temperature (°C), wind speed (converted from m/s to km/h) and humidity from the nearest available city; that city may differ from the requested district. The free plan does not include PM2.5 concentration. Without a key, existing actions continue reading their IQAir location URL. Identical requests share results for 60 seconds. HTTP 429 and API quota errors pause requests (Retry-After when supplied, otherwise 15 minutes). No other provider is substituted. The default refresh is one hour; five minutes uses about 8,640 calls per 30 days for one location, excluding manual refreshes.
+
+All IQAir API actions share a persisted free-plan budget, including manual refreshes, different keys, locations and profile changes: at most 5 calls per rolling minute, 500 per rolling 24 hours and 10,000 per rolling 31 days, with a one-second timing margin. Rolling windows conservatively cover calendar reset boundaries. Calls are recorded in `iqair-quota.json` under the app config directory before sending, including failed requests; cache hits use no quota. Restarting the app keeps this history. At the limit the action waits and keeps its last reading; without a reading it displays a quota waiting message. If the history cannot be read or saved, no API request is sent. This counts requests from this version of the app, not earlier usage or use of the same key in other applications.
 
 ## Profile Pagination in 30 seconds
 
