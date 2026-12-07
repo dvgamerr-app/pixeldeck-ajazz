@@ -1,6 +1,7 @@
 //! Built-in Widgets actions, including the AI quota dial.
 
 mod fetch;
+mod iqair_quota;
 mod local;
 mod model;
 mod platform;

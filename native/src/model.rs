@@ -259,7 +259,7 @@ impl ActionKind {
 			ActionKind::GoldPrice => spec!("Gold Price", "YLG spot gold price in USD or THB", KEYPAD, "icons/widgets-gold.svg", false, false),
 			ActionKind::CurrencyRate => spec!("Currency Rate", "Yahoo Finance currency exchange rate", KEYPAD, "icons/widgets-currency.svg", false, false),
 			ActionKind::StockPrice => spec!("Stock Price", "Stock price and position profit/loss", KEYPAD, "icons/widgets-stock.svg", false, false),
-			ActionKind::AirQuality => spec!("Air Quality", "US AQI from an IQAir location page", KEYPAD, "icons/widgets-air.svg", false, false),
+			ActionKind::AirQuality => spec!("Air Quality", "IQAir US AQI and current weather", KEYPAD, "icons/widgets-air.svg", false, false),
 			ActionKind::PowerShell => spec!("PowerShell", "Run a bundled PowerShell script", KEYPAD, "icons/widgets-powershell.svg", false, false),
 			ActionKind::Weather => spec!("Weather", "Current weather from Open-Meteo", KEYPAD, "icons/widgets-weather.svg", false, false),
 			ActionKind::WorkHours => spec!("Work Hours Clock", "Clock and weekday work-hours progress", KEYPAD, "icons/widgets-work.svg", false, false),

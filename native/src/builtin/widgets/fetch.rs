@@ -46,15 +46,20 @@ pub struct Failure {
 	pub unreachable: bool,
 	pub retry_after: Option<Duration>,
 	pub blocked: bool,
+	pub local_quota: bool,
 }
 
 impl From<anyhow::Error> for Failure {
 	fn from(error: anyhow::Error) -> Self {
 		Self {
+			local_quota: error.downcast_ref::<super::iqair_quota::Limited>().is_some(),
 			blocked: error.downcast_ref::<IqairRateLimited>().is_some_and(|error| error.blocked),
 			// Every reqwest failure is a transport or HTTP-status problem; bad settings
 			// surface as our own `bail!`/`anyhow!` messages instead.
-			retry_after: error.downcast_ref::<IqairRateLimited>().map(|error| error.delay),
+			retry_after: error
+				.downcast_ref::<IqairRateLimited>()
+				.map(|error| error.delay)
+				.or_else(|| error.downcast_ref::<super::iqair_quota::Limited>().map(|error| error.0)),
 			unreachable: error.chain().any(|cause| cause.is::<reqwest::Error>()),
 			message: format!("{error:#}"),
 		}
@@ -160,6 +165,30 @@ async fn fetch_stock(settings: &SettingsValue) -> Result<StockData> {
 }
 
 fn iqair_url(settings: &SettingsValue) -> Result<Url> {
+	let api_key = setting_string(settings, "apiKey", "");
+	if !api_key.is_empty() {
+		let coordinate = |key, fallback| {
+			if settings
+				.get(key)
+				.is_none_or(|value: &Value| value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty()))
+			{
+				Ok(fallback)
+			} else {
+				setting_f64(settings, key).context("Invalid IQAir coordinates")
+			}
+		};
+		let latitude = coordinate("lat", 13.72)?;
+		let longitude = coordinate("lon", 100.41)?;
+		if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+			bail!("Invalid IQAir coordinates");
+		}
+		let mut url = Url::parse("https://api.airvisual.com/v2/nearest_city")?;
+		url.query_pairs_mut()
+			.append_pair("lat", &latitude.to_string())
+			.append_pair("lon", &longitude.to_string())
+			.append_pair("key", &api_key);
+		return Ok(url);
+	}
 	let value = setting_string(settings, "url", DEFAULT_AQI_URL);
 	let url = Url::parse(&value).or_else(|_| Url::parse(&format!("https://{value}")))?;
 	let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
@@ -252,6 +281,54 @@ fn parse_air_quality(html: &str) -> Result<AirQualityData> {
 const IQAIR_RATE_LIMIT_PAUSE: Duration = Duration::from_secs(15 * 60);
 const IQAIR_CACHE_TTL: Duration = Duration::from_secs(60);
 
+fn parse_air_quality_api(payload: &Value) -> Result<AirQualityData> {
+	if payload["status"] != "success" {
+		match payload["data"]["message"].as_str() {
+			Some("call_limit_reached" | "too_many_requests") => {
+				return Err(IqairRateLimited {
+					delay: IQAIR_RATE_LIMIT_PAUSE,
+					blocked: false,
+				}
+				.into())
+			}
+			Some("api_key_expired" | "incorrect_api_key" | "api_key_not_found") => bail!("IQAir API key is invalid or expired"),
+			Some("feature_not_available") => bail!("IQAir API plan does not support this request"),
+			_ => bail!("IQAir API returned no data; check the key and location"),
+		}
+	}
+	let current = &payload["data"]["current"];
+	let aqi = current["pollution"]["aqius"]
+		.as_u64()
+		.and_then(|value| u16::try_from(value).ok())
+		.context("IQAir API has no valid US AQI")?;
+	let weather = &current["weather"];
+	let temperature = weather
+		.get("tp")
+		.map(|value| value.as_f64().filter(|value| value.is_finite()).context("Invalid IQAir temperature"))
+		.transpose()?;
+	let wind_kph = weather
+		.get("ws")
+		.map(|value| {
+			value
+				.as_f64()
+				.filter(|value| value.is_finite() && *value >= 0.0 && (*value * 3.6).is_finite())
+				.map(|value| value * 3.6)
+				.context("Invalid IQAir wind speed")
+		})
+		.transpose()?;
+	let humidity = weather
+		.get("hu")
+		.map(|value| value.as_u64().filter(|value| *value <= 100).map(|value| value as u8).context("Invalid IQAir humidity"))
+		.transpose()?;
+	Ok(AirQualityData {
+		aqi,
+		level: String::new(),
+		temperature,
+		wind_kph,
+		humidity,
+	})
+}
+
 #[derive(Debug)]
 struct IqairRateLimited {
 	delay: Duration,
@@ -285,6 +362,20 @@ static IQAIR_REQUESTS: tokio::sync::Mutex<IqairRequests> = tokio::sync::Mutex::c
 	cached: None,
 });
 
+static IQAIR_API_REQUESTS: tokio::sync::Mutex<IqairRequests> = tokio::sync::Mutex::const_new(IqairRequests {
+	limited_until: None,
+	blocked: false,
+	cached: None,
+});
+
+fn iqair_requests(settings: &SettingsValue) -> &'static tokio::sync::Mutex<IqairRequests> {
+	if setting_string(settings, "apiKey", "").is_empty() {
+		&IQAIR_REQUESTS
+	} else {
+		&IQAIR_API_REQUESTS
+	}
+}
+
 fn iqair_retry_after(value: Option<&str>, now: SystemTime) -> Duration {
 	let delay = value.and_then(|value| {
 		value.trim().parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
@@ -298,7 +389,7 @@ fn iqair_retry_after(value: Option<&str>, now: SystemTime) -> Duration {
 
 async fn fetch_air_quality(settings: &SettingsValue) -> Result<AirQualityData> {
 	let url = iqair_url(settings)?;
-	let mut requests = IQAIR_REQUESTS.lock().await;
+	let mut requests = iqair_requests(settings).lock().await;
 	if let Some(remaining) = requests.limited_until.and_then(|until| until.checked_duration_since(Instant::now())) {
 		return Err(IqairRateLimited {
 			delay: remaining,
@@ -312,7 +403,39 @@ async fn fetch_air_quality(settings: &SettingsValue) -> Result<AirQualityData> {
 	{
 		return Ok(data.clone());
 	}
-	let response = CLIENT.get(url.clone()).send().await.context("IQAir request failed")?;
+	if !setting_string(settings, "apiKey", "").is_empty() {
+		let path = crate::store::Store::default_root()?.join("iqair-quota.json");
+		let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).context("Invalid clock; IQAir requests paused")?.as_secs();
+		if let Some(wait) = tokio::task::spawn_blocking(move || super::iqair_quota::reserve(&path, now))
+			.await
+			.context("IQAir quota task failed")??
+		{
+			return Err(super::iqair_quota::Limited(wait).into());
+		}
+	}
+	let response = CLIENT
+		.get(url.clone())
+		.header(
+			reqwest::header::USER_AGENT,
+			"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+		)
+		.header(
+			reqwest::header::ACCEPT,
+			"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+		)
+		.header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9,th;q=0.8")
+		.header("sec-ch-ua", "\"Not)A;Brand\";v=\"8\", \"Chromium\";v=\"138\", \"Google Chrome\";v=\"138\"")
+		.header("sec-ch-ua-mobile", "?0")
+		.header("sec-ch-ua-platform", "\"Windows\"")
+		.header("sec-fetch-dest", "document")
+		.header("sec-fetch-mode", "navigate")
+		.header("sec-fetch-site", "none")
+		.header("sec-fetch-user", "?1")
+		.header("upgrade-insecure-requests", "1")
+		.send()
+		.await
+		.map_err(reqwest::Error::without_url)
+		.context("IQAir request failed")?;
 	let blocked = response.headers().get("x-vercel-mitigated").is_some_and(|value| value == "challenge");
 	if blocked || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
 		let delay = iqair_retry_after(response.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok()), SystemTime::now());
@@ -321,11 +444,40 @@ async fn fetch_air_quality(settings: &SettingsValue) -> Result<AirQualityData> {
 		requests.cached = None;
 		return Err(IqairRateLimited { delay, blocked }.into());
 	}
-	let response = response.error_for_status().context("IQAir returned an error")?;
-	let data = parse_air_quality(&response.text().await.context("Invalid IQAir response")?)?;
+	let parsed = if setting_string(settings, "apiKey", "").is_empty() {
+		let response = response.error_for_status().map_err(reqwest::Error::without_url).context("IQAir returned an error")?;
+		parse_air_quality(&response.text().await.map_err(reqwest::Error::without_url).context("Invalid IQAir response")?)
+	} else {
+		let status = response.status();
+		let parsed = parse_air_quality_api(&response.json::<Value>().await.map_err(reqwest::Error::without_url).context("Invalid IQAir API response")?);
+		if parsed.is_ok() && !status.is_success() {
+			bail!("IQAir API returned HTTP {status}");
+		}
+		parsed
+	};
+	let data = match parsed {
+		Ok(data) => data,
+		Err(error) => {
+			if let Some(limited) = error.downcast_ref::<IqairRateLimited>() {
+				requests.limited_until = Some(Instant::now() + limited.delay);
+				requests.blocked = false;
+				requests.cached = None;
+			}
+			return Err(error);
+		}
+	};
 	requests.limited_until = None;
 	requests.blocked = false;
 	requests.cached = Some((url, Instant::now(), data.clone()));
+	if !setting_string(settings, "apiKey", "").is_empty() {
+		log::info!(
+			"IQAir API refreshed: US AQI {}, temperature {:?} C, wind {:?} km/h, humidity {:?}%",
+			data.aqi,
+			data.temperature,
+			data.wind_kph,
+			data.humidity
+		);
+	}
 	Ok(data)
 }
 
@@ -390,6 +542,30 @@ mod tests {
 	}
 
 	#[test]
+	fn parses_community_api_readings_and_rejects_invalid_data() {
+		let payload = serde_json::json!({ "status": "success", "data": { "current": {
+			"pollution": { "aqius": 66, "mainus": "p2", "aqicn": 25 },
+			"weather": { "tp": 31, "ws": 3.06, "hu": 51 }
+		} } });
+		let parsed = parse_air_quality_api(&payload).unwrap();
+		assert_eq!(parsed.aqi, 66);
+		assert_eq!(parsed.temperature, Some(31.0));
+		assert_eq!(parsed.humidity, Some(51));
+		assert!((parsed.wind_kph.unwrap() - 11.016).abs() < 0.001);
+		for (path, value) in [
+			("/data/current/pollution/aqius", serde_json::json!(-1)),
+			("/data/current/weather/hu", serde_json::json!(101)),
+			("/data/current/weather/ws", serde_json::json!(-1)),
+		] {
+			let mut invalid = payload.clone();
+			*invalid.pointer_mut(path).unwrap() = value;
+			assert!(parse_air_quality_api(&invalid).is_err());
+		}
+		let quota = serde_json::json!({ "status": "fail", "data": { "message": "call_limit_reached" } });
+		assert_eq!(Failure::from(parse_air_quality_api(&quota).unwrap_err()).retry_after, Some(IQAIR_RATE_LIMIT_PAUSE));
+	}
+
+	#[test]
 	fn iqair_rate_limits_preserve_the_retry_deadline() {
 		let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_445_412_480);
 		for (header, seconds) in [(None, 900), (Some("120"), 120), (Some("Wed, 21 Oct 2015 07:30:00 GMT"), 120), (Some("invalid"), 900), (Some("0"), 60)] {
@@ -412,6 +588,20 @@ mod tests {
 		assert!(failure.blocked);
 		assert_eq!(failure.retry_after, Some(Duration::from_secs(900)));
 		assert!(failure.message.contains("Vercel challenge"));
+	}
+
+	#[tokio::test]
+	async fn website_challenge_does_not_pause_api_requests() {
+		let website = iqair_requests(&serde_json::json!({}));
+		let api = iqair_requests(&serde_json::json!({ "apiKey": "test-key" }));
+		let mut website = website.lock().await;
+		website.limited_until = Some(Instant::now() + Duration::from_secs(900));
+		website.blocked = true;
+		let api = api.try_lock().expect("the API must not share the website request lock");
+		assert!(api.limited_until.is_none());
+		assert!(!api.blocked);
+		website.limited_until = None;
+		website.blocked = false;
 	}
 
 	#[test]

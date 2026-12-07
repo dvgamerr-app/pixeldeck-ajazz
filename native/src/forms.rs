@@ -194,14 +194,21 @@ pub fn fields(kind: ActionKind) -> &'static [Field] {
 			field!("interval", "Refresh", NumberChoice(MARKET_INTERVALS)),
 		],
 		ActionKind::AirQuality => &[
+			field!("apiKey", "IQAir API key", Text { placeholder: "Community API key" }),
+			field!("lat", "Latitude (API)", Number { placeholder: "13.72" }),
+			field!("lon", "Longitude (API)", Number { placeholder: "100.41" }),
 			field!(
 				"url",
-				"IQAir location URL",
+				"IQAir location URL (without API key)",
 				Text {
 					placeholder: "https://www.iqair.com/..."
 				}
 			),
-			field!("interval", "Refresh", NumberChoice(&[(3600000, "1 h"), (14400000, "4 h"), (21600000, "6 h"), (43200000, "12 h")])),
+			field!(
+				"interval",
+				"Refresh",
+				NumberChoice(&[(300000, "5 min"), (900000, "15 min"), (3600000, "1 h"), (14400000, "4 h"), (21600000, "6 h"), (43200000, "12 h")])
+			),
 		],
 		ActionKind::PowerShell => &[
 			field!("script", "Script name", Text { placeholder: "MyScript" }),
@@ -358,7 +365,7 @@ pub fn note(kind: ActionKind) -> Option<&'static str> {
 		ActionKind::SystemVolume => Some("Adjust the amount changed by each dial step."),
 		ActionKind::GoldPrice => Some("Pressing the key opens the XAUUSD chart. Network refreshes are shared across identical keys."),
 		ActionKind::CurrencyRate => Some("Press the key to refresh immediately."),
-		ActionKind::AirQuality => Some("Reads AQI, temperature, wind and humidity from this IQAir URL. Press to refresh. If IQAir is unavailable, no other data source is substituted."),
+		ActionKind::AirQuality => Some("Community API: US AQI, temperature (°C), wind (km/h) and humidity for the nearest city. All API actions share a saved budget: 5/min, 500/24h, 10,000/31 days. Press to refresh within this budget; the last reading stays visible while waiting. Without a key, the location URL is used. Free API has no PM2.5 concentration."),
 		ActionKind::StockPrice => Some("When cost and quantity are set, the key shows the position P/L. Without them, it shows daily change."),
 		ActionKind::PowerShell => Some("Runs scripts/<name>.ps1 next to the app with no console window."),
 		ActionKind::Weather => Some("Choose the main value and additional readings. The main value is not repeated below. Wind is in km/h. Defaults to Nong Khaem, Bangkok."),
@@ -375,7 +382,7 @@ pub fn defaults(kind: ActionKind) -> Value {
 		ActionKind::GoldPrice => json!({ "interval": 15, "currency": "USD" }),
 		ActionKind::CurrencyRate => json!({ "from": "USD", "to": "THB", "interval": 10000 }),
 		ActionKind::StockPrice => json!({ "symbol": "AAPL", "displayName": "", "cost": "", "qty": "", "interval": 10000 }),
-		ActionKind::AirQuality => json!({ "url": "https://www.iqair.com/th-en/thailand/bangkok/nong-khaem", "interval": 3600000 }),
+		ActionKind::AirQuality => json!({ "apiKey": "", "lat": "13.72", "lon": "100.41", "url": "https://www.iqair.com/th-en/thailand/bangkok/nong-khaem", "interval": 3600000 }),
 		ActionKind::PowerShell => json!({ "script": "", "label": "" }),
 		ActionKind::Weather => {
 			json!({ "lat": "13.72", "lon": "100.41", "interval": 1800000, "primary": "temperature", "showIcon": true, "showCondition": true, "showTemperature": true, "showApparent": true, "showWind": true, "showRain": true })
