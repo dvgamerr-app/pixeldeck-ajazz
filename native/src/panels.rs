@@ -21,46 +21,68 @@ use gpui_component::{button::Button, Selectable as _, Sizable as _};
 use image::RgbaImage;
 
 pub fn chip(id: impl Into<SharedString>, label: impl Into<SharedString>, active: bool) -> Button {
-	Button::new(id.into())
+	let id = id.into();
+	Button::new(id.clone())
+		.debug_selector(move || id.to_string())
 		.small()
 		.selected(active)
-		.px_2()
+		.px_3()
 		.py_1()
-		.rounded_md()
+		.min_h(px(28.0))
+		.rounded_sm()
 		.text_xs()
 		.cursor_pointer()
 		.border_1()
 		.border_color(rgb(if active { colour::ACCENT } else { colour::border() }))
-		.when(active, |this| this.bg(Hsla::from(rgb(colour::ACCENT)).opacity(0.2)))
+		.bg(rgb(colour::panel()))
+		.text_color(rgb(if active { colour::accent_text() } else { colour::text() }))
+		.when(active, |this| this.bg(Hsla::from(rgb(colour::ACCENT)).opacity(0.15)))
+		.focus(|style| style.border_color(rgb(colour::ACCENT)))
 		.label(label.into())
 }
 
 fn heading(text: &'static str) -> gpui::Div {
-	div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour::muted())).child(text)
+	div()
+		.pt_3()
+		.pb_2()
+		.border_b_1()
+		.border_color(rgb(colour::border()))
+		.text_xs()
+		.font_weight(FontWeight::SEMIBOLD)
+		.text_color(rgb(colour::muted()))
+		.child(text)
 }
 
-fn panel_frame(title: &'static str, workspace: WeakEntity<Workspace>) -> gpui::Stateful<gpui::Div> {
+fn panel_frame(title: &'static str, workspace: WeakEntity<Workspace>, content: gpui::Div) -> gpui::Stateful<gpui::Div> {
 	div()
 		.id(title)
+		.debug_selector(move || title.into())
 		.w(px(720.0))
-		.max_h(px(640.0))
-		.overflow_y_scroll()
+		.max_h(px(560.0))
 		.flex()
 		.flex_col()
 		.gap_4()
 		.p_5()
-		.bg(rgb(if title == "Profiles" { 0x000000 } else { colour::panel() }))
-		.when(title != "Profiles", |this| this.rounded_xl().border_1().border_color(rgb(colour::border())).shadow_lg())
+		.bg(rgb(colour::panel()))
+		.rounded_md()
+		.border_1()
+		.border_color(rgb(colour::border()))
+		.shadow_lg()
 		.child(
 			div()
 				.flex()
 				.justify_between()
+				.flex_shrink_0()
 				.items_center()
+				.pb_4()
+				.border_b_1()
+				.border_color(rgb(colour::border()))
 				.child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title))
 				.child(chip(format!("{title}-close"), "Close", false).on_click(move |_, _, cx| {
 					let _ = workspace.update(cx, |workspace, cx| workspace.close_panel(cx));
 				})),
 		)
+		.child(div().id("panel-content").min_h_0().overflow_y_scroll().child(content))
 }
 
 fn to_render_image(image: &RgbaImage) -> Arc<RenderImage> {
@@ -275,57 +297,64 @@ impl Render for SettingsPanel {
 		let store_root = self.core.store().root().to_path_buf();
 		let log_dir = self.core.store().log_dir();
 		let settings = self.settings.clone();
-		panel_frame("Settings", self.workspace.clone())
-			.child(heading("GENERAL"))
-			.child(
-				div()
-					.flex()
-					.items_center()
-					.gap_4()
-					.child(div().w(px(120.0)).text_sm().child("Brightness"))
-					.child(div().flex_1().child(Slider::new(&self.brightness)))
-					.child(div().w(px(48.0)).text_sm().child(format!("{}%", settings.brightness))),
-			)
-			.child(self.toggle("settings-darktheme", "Dark theme", "Use the dark colour scheme", settings.darktheme, |s, v| s.darktheme = v, cx))
-			.child(self.toggle(
-				"settings-background",
-				"Run in background",
-				"When on, Close hides the window in the tray and devices keep running. When off, Close exits the app.",
-				settings.background,
-				|s, v| s.background = v,
-				cx,
-			))
-			.child(self.toggle(
-				"settings-autolaunch",
-				"Launch at login",
-				"Start PixelDeck when you sign in",
-				settings.autolaunch,
-				|s, v| s.autolaunch = v,
-				cx,
-			))
-			.child(self.toggle(
-				"settings-disabledevices",
-				"Disable devices",
-				"Disconnect devices now and stop reconnecting",
-				settings.disabledevices,
-				|s, v| s.disabledevices = v,
-				cx,
-			))
-			.child(self.usage_section(cx))
-			.child(heading("APPLICATION"))
-			.child(
-				div()
-					.flex()
-					.gap_2()
-					.child(chip("open-config", "Open config directory", false).on_click(move |_, _, _| {
-						let _ = open::that_detached(&store_root);
-					}))
-					.child(chip("open-logs", "Open log directory", false).on_click(move |_, _, _| {
-						let _ = open::that_detached(&log_dir);
-					}))
-					.child(chip("restart", "Restart", false).on_click(|_, _, cx| crate::restart(cx))),
-			)
-			.child(div().text_xs().text_color(rgb(colour::muted())).child(format!("PixelDeck {}", env!("CARGO_PKG_VERSION"))))
+		panel_frame(
+			"Settings",
+			self.workspace.clone(),
+			div()
+				.flex()
+				.flex_col()
+				.gap_3()
+				.child(heading("GENERAL"))
+				.child(
+					div()
+						.flex()
+						.items_center()
+						.gap_4()
+						.child(div().w(px(120.0)).text_sm().child("Brightness"))
+						.child(div().flex_1().child(Slider::new(&self.brightness)))
+						.child(div().w(px(48.0)).text_sm().child(format!("{}%", settings.brightness))),
+				)
+				.child(self.toggle("settings-darktheme", "Dark theme", "Use the dark colour scheme", settings.darktheme, |s, v| s.darktheme = v, cx))
+				.child(self.toggle(
+					"settings-background",
+					"Run in background",
+					"When on, Close hides the window in the tray and devices keep running. When off, Close exits the app.",
+					settings.background,
+					|s, v| s.background = v,
+					cx,
+				))
+				.child(self.toggle(
+					"settings-autolaunch",
+					"Launch at login",
+					"Start PixelDeck when you sign in",
+					settings.autolaunch,
+					|s, v| s.autolaunch = v,
+					cx,
+				))
+				.child(self.toggle(
+					"settings-disabledevices",
+					"Disable devices",
+					"Disconnect devices now and stop reconnecting",
+					settings.disabledevices,
+					|s, v| s.disabledevices = v,
+					cx,
+				))
+				.child(self.usage_section(cx))
+				.child(heading("APPLICATION"))
+				.child(
+					div()
+						.flex()
+						.gap_2()
+						.child(chip("open-config", "Open config directory", false).on_click(move |_, _, _| {
+							let _ = open::that_detached(&store_root);
+						}))
+						.child(chip("open-logs", "Open log directory", false).on_click(move |_, _, _| {
+							let _ = open::that_detached(&log_dir);
+						}))
+						.child(chip("restart", "Restart", false).on_click(|_, _, cx| crate::restart(cx))),
+				)
+				.child(div().text_xs().text_color(rgb(colour::muted())).child(format!("PixelDeck {}", env!("CARGO_PKG_VERSION")))),
+		)
 	}
 }
 
@@ -344,6 +373,7 @@ pub struct ProfilesPanel {
 	renaming: Option<String>,
 	validation_error: Option<String>,
 	pending_delete: Option<String>,
+	pub switching_to: Option<String>,
 	_subscriptions: Vec<Subscription>,
 }
 
@@ -363,6 +393,9 @@ impl ProfilesPanel {
 	) -> Self {
 		let name = cx.new(|cx| InputState::new(window, cx).placeholder("Profile name (use / for folders)"));
 		let subscription = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
+			if matches!(event, InputEvent::Change) && this.validation_error.take().is_some() {
+				cx.notify();
+			}
 			if matches!(event, InputEvent::PressEnter { .. }) {
 				this.submit(window, cx);
 			}
@@ -380,6 +413,7 @@ impl ProfilesPanel {
 			renaming: None,
 			validation_error: None,
 			pending_delete: None,
+			switching_to: None,
 			_subscriptions: vec![subscription],
 		}
 	}
@@ -404,7 +438,7 @@ impl ProfilesPanel {
 			cx.notify();
 			return;
 		}
-		if self.profiles.contains(&name) {
+		if self.profiles.iter().any(|profile| profile.eq_ignore_ascii_case(&name)) {
 			self.validation_error = Some("A profile with this name already exists. Choose a different name.".into());
 			cx.notify();
 			return;
@@ -416,6 +450,7 @@ impl ProfilesPanel {
 				self.runtime.spawn(async move { core.rename_profile(&device, &from, &name).await });
 			}
 			None => {
+				self.switching_to = Some(name.clone());
 				self.runtime.spawn(async move { core.create_profile(&device, &name).await });
 			}
 		}
@@ -456,22 +491,32 @@ impl ProfilesPanel {
 			.child(
 				div()
 					.text_sm()
-					.when(active, |this| this.font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour::ACCENT)))
+					.when(active, |this| this.font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour::accent_text())))
 					.child(if depth > 0 { format!("{label}  ({profile})") } else { label }),
 			)
 			.child(
 				div()
 					.flex()
 					.gap_1()
-					.child(chip(format!("select-{profile}"), "Select", active).on_click(cx.listener(move |this, _, _, _| {
-						let (core, device, profile) = (this.core.clone(), this.device.id.clone(), select.clone());
-						this.runtime.spawn(async move { core.select_profile(&device, &profile).await });
-					})))
+					.child(
+						chip(format!("select-{profile}"), if active { "Current" } else { "Select" }, active)
+							.disabled(active)
+							.on_click(cx.listener(move |this, _, _, _| {
+								let (core, device, profile) = (this.core.clone(), this.device.id.clone(), select.clone());
+								this.switching_to = Some(profile.clone());
+								this.runtime.spawn(async move { core.select_profile(&device, &profile).await });
+							})),
+					)
 					.child(
 						chip(format!("rename-{profile}"), "Rename", self.renaming.as_deref() == Some(profile)).on_click(cx.listener(move |this, _, window, cx| {
 							this.renaming = Some(rename.clone());
+							this.validation_error = None;
+							this.pending_delete = None;
 							let current = rename.clone();
-							this.name.update(cx, |input, cx| input.set_value(current, window, cx));
+							this.name.update(cx, |input, cx| {
+								input.set_value(current, window, cx);
+								input.focus(window, cx);
+							});
 							cx.notify();
 						})),
 					)
@@ -482,7 +527,7 @@ impl ProfilesPanel {
 								if self.pending_delete.as_deref() == Some(profile) { "Confirm delete" } else { "Delete" },
 								false,
 							)
-							.text_color(rgb(colour::DANGER))
+							.text_color(rgb(colour::danger()))
 							.on_click(cx.listener(move |this, _, _, cx| {
 								if this.pending_delete.as_deref() == Some(&delete) {
 									let (core, device, profile) = (this.core.clone(), this.device.id.clone(), delete.clone());
@@ -543,33 +588,41 @@ impl Render for ProfilesPanel {
 			applications.push(self.render_application(&application, application.clone(), cx));
 		}
 		let submit_label = if self.renaming.is_some() { "Rename" } else { "Create" };
-		panel_frame("Profiles", self.workspace.clone())
-			.child(div().text_xs().text_color(rgb(colour::muted())).child(format!("Profiles of {}", self.device.name)))
-			.child(
-				div()
-					.flex()
-					.gap_2()
-					.items_center()
-					.child(div().flex_1().child(Input::new(&self.name)))
-					.child(chip("profile-submit", submit_label, false).on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))))
-					.when(self.renaming.is_some(), |this| {
-						this.child(chip("profile-cancel", "Cancel", false).on_click(cx.listener(|this, _, window, cx| {
-							this.renaming = None;
-							this.name.update(cx, |input, cx| input.set_value("", window, cx));
-							cx.notify();
-						})))
-					}),
-			)
-			.child(div().flex().flex_col().gap_1().children(rows))
-			.when_some(self.validation_error.clone(), |this, error| this.child(div().text_sm().text_color(rgb(colour::DANGER)).child(error)))
-			.child(heading("APPLICATION PROFILES"))
-			.child(
-				div()
-					.text_xs()
-					.text_color(rgb(colour::muted()))
-					.child("Switch this device's profile while an application is in front. Applications appear here after they have been focused."),
-			)
-			.children(applications)
+		panel_frame(
+			"Profiles",
+			self.workspace.clone(),
+			div()
+				.flex()
+				.flex_col()
+				.gap_3()
+				.child(div().text_xs().text_color(rgb(colour::muted())).child(format!("Profiles of {}", self.device.name)))
+				.child(
+					div()
+						.flex()
+						.gap_2()
+						.items_center()
+						.child(div().flex_1().child(Input::new(&self.name)))
+						.child(chip("profile-submit", submit_label, false).on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))))
+						.when(self.renaming.is_some(), |this| {
+							this.child(chip("profile-cancel", "Cancel", false).on_click(cx.listener(|this, _, window, cx| {
+								this.renaming = None;
+								this.validation_error = None;
+								this.name.update(cx, |input, cx| input.set_value("", window, cx));
+								cx.notify();
+							})))
+						}),
+				)
+				.when_some(self.validation_error.clone(), |this, error| this.child(div().text_sm().text_color(rgb(colour::danger())).child(error)))
+				.child(div().flex().flex_col().gap_1().children(rows))
+				.child(heading("APPLICATION PROFILES"))
+				.child(
+					div()
+						.text_xs()
+						.text_color(rgb(colour::muted()))
+						.child("Switch this device's profile while an application is in front. Applications appear here after they have been focused."),
+				)
+				.children(applications),
+		)
 	}
 }
 
@@ -590,6 +643,11 @@ pub struct StartupEditor {
 	offset_y: Entity<SliderState>,
 	rotation: Entity<SliderState>,
 	status: Option<String>,
+	revision: u64,
+	saved_revision: u64,
+	confirm_discard: bool,
+	connected: bool,
+	sync_controls: bool,
 	written: bool,
 	busy: bool,
 	drag: Option<LayerDrag>,
@@ -638,7 +696,7 @@ impl StartupEditor {
 			workspace,
 			device,
 			output,
-			selected: (!project.layers.is_empty()).then_some(0),
+			selected: (!project.layers.is_empty()).then(|| project.layers.len() - 1),
 			project,
 			decoded,
 			preview: None,
@@ -647,6 +705,11 @@ impl StartupEditor {
 			offset_y,
 			rotation,
 			status: None,
+			revision: 0,
+			saved_revision: 0,
+			confirm_discard: false,
+			connected: true,
+			sync_controls: false,
 			written: false,
 			busy: false,
 			drag: None,
@@ -666,7 +729,35 @@ impl StartupEditor {
 		self.written
 	}
 
+	pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
+		if self.connected != connected {
+			self.connected = connected;
+			cx.notify();
+		}
+	}
+
+	pub fn has_work(&self) -> bool {
+		self.busy || self.revision != self.saved_revision
+	}
+	pub fn request_close(&mut self, cx: &mut Context<Self>) -> bool {
+		if self.busy {
+			return false;
+		}
+		if self.revision == self.saved_revision {
+			return true;
+		}
+		self.confirm_discard = !self.confirm_discard;
+		cx.notify();
+		false
+	}
+
 	fn recompose(&mut self) {
+		if self.preview.is_some() {
+			self.revision += 1;
+			if !self.busy {
+				self.status = None;
+			}
+		}
 		let image = startup::preview(&self.project.layers, &self.decoded, self.output);
 		self.preview = Some(to_render_image(&image));
 	}
@@ -725,6 +816,7 @@ impl StartupEditor {
 				this.project.layers.push(layer);
 				this.decoded.push(decoded);
 				this.selected = Some(this.project.layers.len() - 1);
+				this.sync_controls = true;
 				this.status = None;
 				this.recompose();
 				cx.notify();
@@ -738,6 +830,7 @@ impl StartupEditor {
 			return;
 		}
 		self.busy = true;
+		let revision = self.revision;
 		self.status = Some("Saving project…".into());
 		let (core, device, project) = (self.core.clone(), self.device.id.clone(), self.project.clone());
 		let job = self.runtime.spawn(async move { core.save_startup_project(&device, project).await });
@@ -751,7 +844,14 @@ impl StartupEditor {
 			let _ = this.update(cx, |this, cx| {
 				this.busy = false;
 				this.status = Some(match result {
-					Ok(Ok(())) => "Project saved".into(),
+					Ok(Ok(())) => {
+						this.saved_revision = revision;
+						if this.revision == revision {
+							"Project saved".into()
+						} else {
+							"New changes haven’t been saved.".into()
+						}
+					}
 					Ok(Err(error)) => format!("Could not save project: {error:#}"),
 					Err(error) => format!("Could not save project: {error}"),
 				});
@@ -767,6 +867,7 @@ impl StartupEditor {
 			return;
 		}
 		self.busy = true;
+		let revision = self.revision;
 		self.status = Some("Writing startup image…".into());
 		let (core, device) = (self.core.clone(), self.device.id.clone());
 		let (project, decoded, output) = (self.project.clone(), self.decoded.clone(), self.output);
@@ -788,7 +889,11 @@ impl StartupEditor {
 				.update(cx, |this, cx| {
 					this.busy = false;
 					this.written |= succeeded;
+					if succeeded {
+						this.saved_revision = revision;
+					}
 					this.status = Some(match result {
+						Ok(Ok(())) if this.revision != revision => "Image written. New changes haven’t been saved.".into(),
 						Ok(Ok(())) => "Startup image written. Close this editor to resume your profile.".into(),
 						Ok(Err(error)) => format!("Could not write startup image: {error:#}"),
 						Err(error) => format!("Could not write startup image: {error}"),
@@ -823,8 +928,31 @@ impl StartupEditor {
 }
 
 impl Render for StartupEditor {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let scale = 640.0 / self.output.0 as f32;
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		if self.confirm_discard {
+			let workspace = self.workspace.clone();
+			return panel_frame(
+				"Unsaved changes",
+				self.workspace.clone(),
+				div().flex().flex_col().gap_3().child("Discard the changes to your startup image?").child(
+					div()
+						.flex()
+						.gap_2()
+						.child(chip("startup-keep", "Keep editing", true).on_click(cx.listener(|this, _, _, cx| {
+							this.confirm_discard = false;
+							cx.notify();
+						})))
+						.child(chip("startup-discard", "Discard changes", false).text_color(rgb(colour::danger())).on_click(move |_, _, cx| {
+							let _ = workspace.update(cx, |ws, cx| ws.finish_close_panel(cx));
+						})),
+				),
+			);
+		}
+		if self.sync_controls {
+			self.sync_controls = false;
+			self.load_sliders(window, cx);
+		}
+		let scale = (386.0 / self.output.0 as f32).min(246.0 / self.output.1 as f32);
 		let show_mask = self.output == (810, 470);
 		let preview = div()
 			.id("startup-preview")
@@ -874,7 +1002,7 @@ impl Render for StartupEditor {
 					cx.notify();
 				}),
 			);
-		let layers = self.project.layers.iter().enumerate().map(|(index, layer)| {
+		let layers = self.project.layers.iter().enumerate().rev().map(|(index, layer)| {
 			let active = self.selected == Some(index);
 			div()
 				.flex()
@@ -887,6 +1015,8 @@ impl Render for StartupEditor {
 				.child(
 					div()
 						.id(SharedString::from(format!("layer-{index}")))
+						.min_w_0()
+						.truncate()
 						.flex_1()
 						.cursor_pointer()
 						.text_sm()
@@ -901,27 +1031,37 @@ impl Render for StartupEditor {
 					div()
 						.flex()
 						.gap_1()
-						.child(chip(format!("layer-up-{index}"), "Up", false).on_click(cx.listener(move |this, _, _, cx| {
-							if index + 1 < this.project.layers.len() {
-								this.project.layers.swap(index, index + 1);
-								this.decoded.swap(index, index + 1);
-								this.selected = Some(index + 1);
-								this.recompose();
-								cx.notify();
-							}
-						})))
-						.child(chip(format!("layer-down-{index}"), "Down", false).on_click(cx.listener(move |this, _, _, cx| {
-							if index > 0 {
-								this.project.layers.swap(index, index - 1);
-								this.decoded.swap(index, index - 1);
-								this.selected = Some(index - 1);
-								this.recompose();
-								cx.notify();
-							}
-						})))
+						.child(
+							chip(format!("layer-up-{index}"), "Up", false)
+								.disabled(index + 1 >= self.project.layers.len())
+								.on_click(cx.listener(move |this, _, window, cx| {
+									if index + 1 < this.project.layers.len() {
+										this.project.layers.swap(index, index + 1);
+										this.decoded.swap(index, index + 1);
+										this.selected = Some(index + 1);
+										this.load_sliders(window, cx);
+										this.recompose();
+										cx.notify();
+									}
+								})),
+						)
+						.child(
+							chip(format!("layer-down-{index}"), "Down", false)
+								.disabled(index == 0)
+								.on_click(cx.listener(move |this, _, window, cx| {
+									if index > 0 {
+										this.project.layers.swap(index, index - 1);
+										this.decoded.swap(index, index - 1);
+										this.selected = Some(index - 1);
+										this.load_sliders(window, cx);
+										this.recompose();
+										cx.notify();
+									}
+								})),
+						)
 						.child(
 							chip(format!("layer-remove-{index}"), "Remove", false)
-								.text_color(rgb(colour::DANGER))
+								.text_color(rgb(colour::danger()))
 								.on_click(cx.listener(move |this, _, window, cx| {
 									this.project.layers.remove(index);
 									this.decoded.remove(index);
@@ -933,7 +1073,7 @@ impl Render for StartupEditor {
 						),
 				)
 		});
-		let control = |label: &'static str, slider: &Entity<SliderState>, cx: &mut Context<Self>| {
+		let control = |label: &'static str, slider: &Entity<SliderState>, cx: &Context<Self>| {
 			let value = slider.read(cx).value().start();
 			div()
 				.flex()
@@ -944,40 +1084,63 @@ impl Render for StartupEditor {
 				.child(div().w(px(56.0)).text_sm().child(format!("{value:.2}")))
 		};
 		let has_layer = self.selected.is_some();
-		panel_frame("Startup image", self.workspace.clone())
-			.child(
-				div()
-					.text_xs()
-					.text_color(rgb(colour::muted()))
-					.child(format!("Boot logo of {} ({} x {})", self.device.name, self.output.0, self.output.1)),
-			)
-			.child(preview)
-			.child(
-				div()
-					.text_xs()
-					.text_color(rgb(colour::muted()))
-					.child("Choose a layer, then drag the preview to position it. Sliders offer precise control."),
-			)
-			.child(
-				div()
-					.flex()
-					.gap_2()
-					.child(chip("startup-add", "Add image", false).on_click(cx.listener(|this, _, _, cx| this.add_layer(cx))))
-					.child(chip("startup-save", "Save project", false).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.save(cx))))
-					.child(
-						chip("startup-write", if self.busy { "Working…" } else { "Write to device" }, false)
-							.disabled(self.busy)
-							.on_click(cx.listener(|this, _, _, cx| this.write(cx))),
+		panel_frame(
+			"Startup image",
+			self.workspace.clone(),
+			div()
+				.flex()
+				.flex_col()
+				.gap_3()
+				.child(
+					div()
+						.text_xs()
+						.text_color(rgb(colour::muted()))
+						.child(format!("Boot logo of {} ({} x {})", self.device.name, self.output.0, self.output.1)),
+				)
+				.child(
+					div()
+						.flex()
+						.gap_2()
+						.child(
+							chip("startup-add", "Add image", !has_layer)
+								.disabled(self.busy || self.project.layers.len() >= startup::MAX_LAYERS)
+								.on_click(cx.listener(|this, _, _, cx| this.add_layer(cx))),
+						)
+						.child(
+							chip("startup-save", "Save project", false)
+								.disabled(self.busy || self.saved_revision == self.revision)
+								.on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+						)
+						.child(
+							chip("startup-write", if self.busy { "Working…" } else { "Write to device" }, has_layer)
+								.disabled(self.busy || !has_layer || !self.connected)
+								.on_click(cx.listener(|this, _, _, cx| this.write(cx))),
+						),
+				)
+				.when(!self.connected, |this| {
+					this.child(div().text_sm().child("Device disconnected. You can still save the project on this computer."))
+				})
+				.when_some(self.status.clone(), |this, status| this.child(div().text_xs().text_color(rgb(colour::muted())).child(status)))
+				.child(
+					div().flex().gap_4().child(preview).child(
+						div()
+							.flex()
+							.flex_col()
+							.flex_1()
+							.gap_3()
+							.when(!has_layer, |this| {
+								this.child("Add an image to start. Save project keeps a copy on this computer. Write to device updates the boot logo.")
+							})
+							.when(has_layer, |this| {
+								this.child(div().text_sm().child("Drag the image to position the selected layer."))
+									.child(control("Zoom", &self.zoom, cx))
+									.child(control("Offset X", &self.offset_x, cx))
+									.child(control("Offset Y", &self.offset_y, cx))
+									.child(control("Rotation", &self.rotation, cx))
+							}),
 					),
-			)
-			.when_some(self.status.clone(), |this, status| this.child(div().text_xs().text_color(rgb(colour::muted())).child(status)))
-			.child(heading("LAYERS (bottom to top)"))
-			.children(layers)
-			.when(has_layer, |this| {
-				this.child(control("Zoom", &self.zoom, cx))
-					.child(control("Offset X", &self.offset_x, cx))
-					.child(control("Offset Y", &self.offset_y, cx))
-					.child(control("Rotation", &self.rotation, cx))
-			})
+				)
+				.when(has_layer, |this| this.child(heading("LAYERS")).children(layers)),
+		)
 	}
 }

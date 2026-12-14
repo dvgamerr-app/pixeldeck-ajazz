@@ -46,20 +46,22 @@ pub fn set_window_visible(window: &gpui::Window, visible: bool) -> anyhow::Resul
 pub enum Instance {
 	/// This process is the only instance; keep the listener alive.
 	Primary(TcpListener),
-	/// Another instance is running and was asked to show itself.
+	/// Another instance is already running.
 	Secondary,
 }
 
 /// Claim the single-instance port, or ask the running instance to show itself.
 /// After a restart the previous process may still be exiting, so keep trying for a few seconds.
-pub fn claim_instance(restarted: bool) -> std::io::Result<Instance> {
+pub fn claim_instance(restarted: bool, hidden: bool) -> std::io::Result<Instance> {
 	let attempts = if restarted { 50 } else { 1 };
 	for attempt in 0..attempts {
 		match TcpListener::bind((Ipv4Addr::LOCALHOST, INSTANCE_PORT)) {
 			Ok(listener) => return Ok(Instance::Primary(listener)),
 			Err(error) if attempt + 1 == attempts => {
 				if !restarted && let Ok(mut stream) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, INSTANCE_PORT).into(), Duration::from_secs(1)) {
-					let _ = stream.write_all(SHOW_MESSAGE);
+					if !hidden {
+						stream.write_all(SHOW_MESSAGE)?;
+					}
 					return Ok(Instance::Secondary);
 				}
 				return Err(error);
@@ -132,13 +134,16 @@ pub fn create_tray(commands: mpsc::UnboundedSender<DesktopCommand>) -> anyhow::R
 /// Turn launch at login on or off to match the setting.
 pub fn set_autolaunch(enabled: bool) -> anyhow::Result<()> {
 	let executable = std::env::current_exe()?;
-	let launcher = auto_launch::AutoLaunchBuilder::new().set_app_name("PixelDeck").set_app_path(&executable.to_string_lossy()).build()?;
-	if launcher.is_enabled()? != enabled {
-		if enabled {
-			launcher.enable()?
-		} else {
-			launcher.disable()?
-		}
+	let launcher = auto_launch::AutoLaunchBuilder::new()
+		.set_app_name("PixelDeck")
+		.set_app_path(&executable.to_string_lossy())
+		.set_args(&["--hidden"])
+		.build()?;
+	if enabled {
+		// Refresh existing entries so older installations also launch hidden.
+		launcher.enable()?;
+	} else if launcher.is_enabled()? {
+		launcher.disable()?;
 	}
 	Ok(())
 }
