@@ -1,12 +1,17 @@
 # Build the native PixelDeck app in release mode and wrap it in an NSIS installer.
 # Usage: pwsh scripts/package-native.ps1 [-Version 1.2.3]
-# Without -Version the installer is labelled with the version in native/Cargo.toml.
+# -Version (the release tag) overrides native/Cargo.toml; without it the manifest version is used.
 param([string]$Version)
 $ErrorActionPreference = "Stop"
 $native = Join-Path $PSScriptRoot "..\native"
-$manifestVersion = (Select-String -Path (Join-Path $native "Cargo.toml") -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+$manifest = Join-Path $native "Cargo.toml"
+$manifestVersion = (Select-String -Path $manifest -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 if ($Version -and $Version -cne $manifestVersion) {
-  throw "Requested version '$Version' does not match native/Cargo.toml '$manifestVersion'"
+  # The release tag is the source of truth: stamp it into the manifest so the binary and installer match.
+  $text = [IO.File]::ReadAllText($manifest)
+  $text = [regex]::Replace($text, '(?m)^version = ".+"', "version = `"$Version`"", 1)
+  [IO.File]::WriteAllText($manifest, $text)
+  $manifestVersion = $Version
 }
 $version = $manifestVersion
 
