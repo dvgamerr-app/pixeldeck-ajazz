@@ -771,6 +771,26 @@ impl Core {
 		.await;
 	}
 
+	pub async fn move_child(&self, device_id: &str, position: u8, from: usize, to: usize) {
+		self.edit_profile(device_id, |profile| {
+			let Some(Some(parent)) = profile.slot_mut(Controller::Keypad, position) else {
+				anyhow::bail!("no action on key {position}")
+			};
+			if !parent.kind.has_children() || from >= parent.children.len() || to >= parent.children.len() || from.abs_diff(to) != 1 {
+				anyhow::bail!("choose two adjacent steps");
+			}
+			parent.children.swap(from, to);
+			if parent.kind == ActionKind::Toggle {
+				let active = usize::from(parent.current_state);
+				if active == from || active == to {
+					parent.current_state = u16::try_from(if active == from { to } else { from })?;
+				}
+			}
+			Ok(())
+		})
+		.await;
+	}
+
 	pub async fn remove_child(&self, device_id: &str, position: u8, child: usize) {
 		self.edit_profile(device_id, |profile| {
 			let Some(Some(parent)) = profile.slot_mut(Controller::Keypad, position) else {

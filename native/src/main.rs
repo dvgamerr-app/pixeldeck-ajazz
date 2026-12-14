@@ -220,7 +220,8 @@ fn main() -> anyhow::Result<()> {
 		return hardware_check(&runtime);
 	}
 	let restarted = std::env::args().any(|argument| argument == "--restarted");
-	let listener = match desktop::claim_instance(restarted) {
+	let hidden = std::env::args().any(|argument| argument == "--hidden");
+	let listener = match desktop::claim_instance(restarted, hidden) {
 		Ok(desktop::Instance::Primary(listener)) => Some(listener),
 		Ok(desktop::Instance::Secondary) => return Ok(()),
 		// Another program holds the port: run anyway rather than refusing to start.
@@ -229,6 +230,15 @@ fn main() -> anyhow::Result<()> {
 
 	let store = Store::new(Store::default_root()?);
 	init_logging(&store);
+	match store.settings() {
+		Ok(settings) if settings.autolaunch => {
+			if let Err(error) = desktop::set_autolaunch(true) {
+				log::warn!("Failed to refresh launch at login: {error:#}");
+			}
+		}
+		Err(error) => log::warn!("Could not read launch at login setting: {error:#}"),
+		_ => {}
+	}
 	if listener.is_none() {
 		log::warn!("Single-instance port is unavailable; running without it");
 	}
@@ -258,7 +268,10 @@ fn main() -> anyhow::Result<()> {
 			}
 		};
 		let has_tray = tray.is_some();
-		open_main_window(&workspace, has_tray, cx);
+		let show_on_start = !hidden || !has_tray;
+		if show_on_start {
+			open_main_window(&workspace, has_tray, cx);
+		}
 
 		// Drain core events into the workspace, in order.
 		let pump = workspace.clone();
@@ -295,7 +308,9 @@ fn main() -> anyhow::Result<()> {
 			async move { core.shutdown().await }
 		})
 		.detach();
-		cx.activate(true);
+		if show_on_start {
+			cx.activate(true);
+		}
 		std::mem::forget(tray);
 	});
 

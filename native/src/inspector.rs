@@ -7,7 +7,7 @@ use crate::model::{ActionInstance, ActionKind, ActionState, Alignment, Controlle
 use crate::ui::{colour, DragAction, Workspace};
 
 use base64::Engine as _;
-use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, WeakEntity, Window};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, WeakEntity, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::switch::Switch;
@@ -32,6 +32,7 @@ pub struct Inspector {
 	settings: Value,
 	state_index: usize,
 	state: ActionState,
+	appearance_open: bool,
 	children: Vec<ActionKind>,
 	profiles: Vec<String>,
 	inputs: Vec<(Field, Entity<InputState>)>,
@@ -145,6 +146,7 @@ impl Inspector {
 			settings: instance.settings.clone(),
 			state_index,
 			state,
+			appearance_open: false,
 			children: instance.children.iter().map(|child| child.kind).collect(),
 			profiles,
 			inputs,
@@ -219,7 +221,7 @@ impl Inspector {
 						.child(chip("discord-connect".into(), "Connect", false).on_click(cx.listener(|this, _, _, cx| this.connect_discord(cx))))
 						.child(div().text_xs().text_color(rgb(colour::muted())).child(if connected { "Authorised" } else { "Not authorised" })),
 				)
-				.when_some(error, |this, error| this.child(div().text_xs().text_color(rgb(colour::DANGER)).child(error)))
+				.when_some(error, |this, error| this.child(div().text_xs().text_color(rgb(colour::danger())).child(error)))
 				.into_any_element(),
 		)
 	}
@@ -293,7 +295,17 @@ impl Inspector {
 	}
 
 	fn render_field(&self, field: &Field, cx: &mut Context<Self>) -> AnyElement {
-		let label = div().text_xs().text_color(rgb(colour::muted())).child(field.label);
+		let label = match (field.key, self.target.controller) {
+			("down", Controller::Keypad) => "On press",
+			("up", Controller::Keypad) => "On release",
+			("down", Controller::Encoder) => "Press dial",
+			("up", Controller::Encoder) => "Release dial",
+			("rotate", _) => "Turn (%d = ticks)",
+			("anticlockwise", _) => "Turn left",
+			("clockwise", _) => "Turn right",
+			_ => field.label,
+		};
+		let label = div().w(px(145.)).flex_shrink_0().pt_1().text_sm().text_color(rgb(colour::muted())).child(label);
 		let body: AnyElement = match field.kind {
 			FieldKind::Text { .. } | FieldKind::Number { .. } | FieldKind::MultiLine { .. } => match self.inputs.iter().find(|(candidate, _)| candidate.key == field.key) {
 				Some((_, state)) => Input::new(state).into_any_element(),
@@ -346,7 +358,7 @@ impl Inspector {
 			FieldKind::Profiles => self.render_profiles(field.key, cx),
 			FieldKind::Lookup { list, label, whole, request } => self.render_lookup(field.key, list, label, whole, request, cx),
 		};
-		div().flex().flex_col().gap_1().child(label).child(body).into_any_element()
+		div().flex().gap_3().child(label).child(div().flex_1().min_w_0().child(body)).into_any_element()
 	}
 
 	/// Profile Pagination: checked profiles in page order; click to add or remove.
@@ -383,12 +395,24 @@ impl Inspector {
 		div().flex().flex_col().gap_1().children(rows).into_any_element()
 	}
 
-	fn render_children(&self, cx: &mut Context<Self>) -> AnyElement {
+	fn render_children(&self) -> AnyElement {
 		let position = self.target.position;
+		let drop_workspace = self.workspace.clone();
 		let rows = self.children.iter().enumerate().map(|(index, kind)| {
 			let workspace = self.workspace.clone();
+			let remove_workspace = self.workspace.clone();
+			let move_button = |label: &'static str, to: Option<usize>| {
+				use gpui_component::Disableable as _;
+				let workspace = self.workspace.clone();
+				chip(format!("step-{index}-{label}").into(), label, false).disabled(to.is_none()).on_click(move |_, _, cx| {
+					if let Some(to) = to {
+						let _ = workspace.update(cx, |ws, cx| ws.move_step(index, to, cx));
+					}
+				})
+			};
 			div()
 				.id(SharedString::from(format!("child-{index}")))
+				.gap_1()
 				.flex()
 				.items_center()
 				.justify_between()
@@ -398,33 +422,28 @@ impl Inspector {
 				.bg(rgb(colour::raised()))
 				.text_sm()
 				.child(
-					div()
-						.id(SharedString::from(format!("child-edit-{index}")))
+					chip(SharedString::from(format!("child-edit-{index}")), format!("{}. {}", index + 1, kind.name()), false)
 						.flex_1()
-						.cursor_pointer()
-						.child(format!("{}. {}", index + 1, kind.name()))
 						.on_click(move |_, _, cx| {
 							let _ = workspace.update(cx, |workspace, cx| workspace.select_child(Some(index as u16 + 1), cx));
 						}),
 				)
+				.when(self.children.len() > 1, |row| {
+					row.child(move_button("Up", index.checked_sub(1)))
+						.child(move_button("Down", (index + 1 < self.children.len()).then_some(index + 1)))
+				})
 				.child(
-					div()
-						.id(SharedString::from(format!("child-remove-{index}")))
-						.px_2()
-						.cursor_pointer()
-						.text_color(rgb(colour::DANGER))
-						.child("Remove")
-						.on_click(cx.listener(move |this, _, _, _| {
-							let (core, device) = (this.core.clone(), this.target.device.clone());
-							this.runtime.spawn(async move { core.remove_child(&device, position, index).await });
-						})),
+					chip(SharedString::from(format!("child-remove-{index}")), "Remove", false)
+						.text_color(rgb(colour::danger()))
+						.on_click(move |_, _, cx| {
+							let _ = remove_workspace.update(cx, |ws, cx| ws.remove_step(index, cx));
+						}),
 				)
 		});
 		div()
 			.flex()
 			.flex_col()
 			.gap_1()
-			.child(div().text_xs().text_color(rgb(colour::muted())).child("ACTIONS (drag from the library to add)"))
 			.children(rows)
 			.child(
 				div()
@@ -437,12 +456,15 @@ impl Inspector {
 					.text_sm()
 					.text_color(rgb(colour::muted()))
 					.text_center()
-					.child("Drop an action here")
+					.child(if self.children.is_empty() {
+						"Click an action on the right or drop it here to add the first step."
+					} else {
+						"Drop here to add another step"
+					})
 					.drag_over::<DragAction>(|style, _, _, _| style.border_color(rgb(colour::ACCENT)))
-					.on_drop(cx.listener(move |this, payload: &DragAction, _, _| {
-						let (core, device, kind) = (this.core.clone(), this.target.device.clone(), payload.0);
-						this.runtime.spawn(async move { core.add_child(&device, position, kind).await });
-					})),
+					.on_drop(move |payload: &DragAction, _, cx| {
+						let _ = drop_workspace.update(cx, |ws, cx| ws.append_step(position, payload.0, cx));
+					}),
 			)
 			.into_any_element()
 	}
@@ -458,7 +480,18 @@ impl Inspector {
 			.flex()
 			.flex_col()
 			.gap_2()
-			.child(div().text_xs().text_color(rgb(colour::muted())).child("TITLE"))
+			.child(
+				div()
+					.flex()
+					.gap_2()
+					.child(chip("image-choose".into(), "Choose image", false).on_click(cx.listener(|this, _, _, cx| this.choose_image(cx))))
+					.child(chip("image-reset".into(), "Reset image", false).on_click(cx.listener(|this, _, _, cx| {
+						this.state.image.clear();
+						this.push_state();
+						cx.notify();
+					}))),
+			)
+			.child(div().text_xs().text_color(rgb(colour::muted())).child("Title"))
 			.child(Input::new(&self.title))
 			.child(
 				div()
@@ -495,20 +528,11 @@ impl Inspector {
 					.flex()
 					.items_center()
 					.gap_3()
+					.child(div().text_sm().child("Colour"))
 					.child(div().w(px(96.0)).child(Input::new(&self.title_colour)))
+					.child(div().text_sm().child("Size"))
 					.child(div().flex_1().child(Slider::new(&self.title_size)))
 					.child(div().w(px(40.0)).text_sm().child(format!("{size}px"))),
-			)
-			.child(
-				div()
-					.flex()
-					.gap_2()
-					.child(chip("image-choose".into(), "Choose image", false).on_click(cx.listener(|this, _, _, cx| this.choose_image(cx))))
-					.child(chip("image-reset".into(), "Reset image", false).on_click(cx.listener(|this, _, _, cx| {
-						this.state.image.clear();
-						this.push_state();
-						cx.notify();
-					}))),
 			)
 			.into_any_element()
 	}
@@ -550,56 +574,45 @@ fn image_data_url(name: &str, bytes: &[u8]) -> Option<String> {
 	Some(encode("image/png", &png))
 }
 
+impl Inspector {
+	pub fn appearance_open(&self) -> bool {
+		self.appearance_open
+	}
+	pub fn toggle_appearance(&mut self, cx: &mut Context<Self>) {
+		self.appearance_open = !self.appearance_open;
+		cx.notify();
+	}
+}
+
 impl Render for Inspector {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		if self.appearance_open {
+			return self.render_appearance(cx);
+		}
 		let kind = self.target.kind;
 		let fields = forms::fields(kind);
-		let header = div()
-			.flex()
-			.items_center()
-			.justify_between()
-			.child(
-				div()
-					.flex()
-					.flex_col()
-					.child(div().font_weight(FontWeight::SEMIBOLD).child(kind.name()))
-					.child(div().text_xs().text_color(rgb(colour::muted())).child(kind.tooltip())),
-			)
-			.when(self.target.index > 0, |this| {
-				let workspace = self.workspace.clone();
-				this.child(chip("child-back".into(), "Back to parent", false).on_click(move |_, _, cx| {
-					let _ = workspace.update(cx, |workspace, cx| workspace.select_child(None, cx));
-				}))
-			});
-		let field_elements: Vec<AnyElement> = fields.iter().map(|field| self.render_field(field, cx)).collect();
+		let field_elements: Vec<_> = fields
+			.iter()
+			.filter(|field| self.target.controller == Controller::Encoder || !matches!(field.key, "rotate" | "clockwise" | "anticlockwise"))
+			.map(|field| self.render_field(field, cx))
+			.collect();
 		div()
 			.id("inspector")
 			.w_full()
 			.flex()
 			.flex_col()
-			.gap_4()
-			.p_4()
-			.rounded_lg()
-			.bg(rgb(colour::panel()))
-			.border_1()
-			.border_color(rgb(colour::border()))
-			.overflow_y_scroll()
-			.child(header)
+			.gap_2()
+			.when(kind.has_children(), |this| this.child(self.render_children()))
+			.when(kind == ActionKind::Toggle, |this| {
+				this.child(div().text_xs().text_color(rgb(colour::muted())).child("The key displays the active step’s title and image."))
+			})
 			.children(self.render_discord(cx))
-			.when(kind != ActionKind::Toggle || self.target.index > 0, |this| this.child(self.render_appearance(cx)))
-			.when(kind == ActionKind::Toggle && self.target.index == 0, |this| {
-				this.child(
-					div()
-						.text_xs()
-						.text_color(rgb(colour::muted()))
-						.child("The key shows its active child. Select a child below to edit its appearance."),
-				)
-			})
-			.when(kind.has_children(), |this| this.child(self.render_children(cx)))
-			.when(!fields.is_empty(), |this| {
-				this.child(div().text_xs().text_color(rgb(colour::muted())).child("SETTINGS")).children(field_elements)
-			})
+			.children(field_elements)
 			.when_some(forms::note(kind), |this, note| this.child(div().text_xs().text_color(rgb(colour::muted())).child(note)))
+			.when(!kind.has_children() && fields.is_empty() && forms::note(kind).is_none(), |this| {
+				this.child(div().text_sm().text_color(rgb(colour::muted())).child(kind.tooltip()))
+			})
+			.into_any_element()
 	}
 }
 

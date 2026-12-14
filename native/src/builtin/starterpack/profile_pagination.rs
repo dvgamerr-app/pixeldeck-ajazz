@@ -84,7 +84,7 @@ fn pagination_image(page: usize, profiles: &[String]) -> String {
 
 	data_uri(&format!(
 		r##"<svg xmlns="http://www.w3.org/2000/svg" width="176" height="112" viewBox="0 0 176 112" shape-rendering="crispEdges">
-<rect width="176" height="112" fill="#070708"/>
+<rect width="176" height="112" fill="#000"/>
 {profile}{indicators}
 </svg>"##
 	))
@@ -152,5 +152,7 @@ mod tests {
 		assert!(image.contains("height%3D%22112%22"));
 		assert!(!image.contains("stroke"));
 		assert_eq!(image.matches("%3Crect").count(), 4);
+		let rendered = crate::render::load_source(&image).expect("Profile Dial SVG should render");
+		assert_eq!(rendered.get_pixel(0, 0).0, [0, 0, 0, 255]);
 	}
 }

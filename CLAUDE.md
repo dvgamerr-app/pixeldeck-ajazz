@@ -34,7 +34,7 @@ The touchscreen must look like one continuous screen in the UI. Do not draw four
 - Full LCD strip metadata: `800×100`, JPEG, rotated 180°.
 - Each touchscreen action-zone upload: JPEG, `176×112`, rotated 180°.
 - The app renders keys at `144×144` and touch zones at `176×112` (`native/src/render.rs`); `ajazz-sdk` converts to the device formats.
-- The UI shows the four zone canvases as four adjacent `160×100` elements so their combined width matches the five-key row.
+- The UI scales the four zone canvases to adjacent `112×70` elements; their combined width matches the five-key preview row. Hardware image sizes are unchanged.
 - Image writes are cached and require `flush()` before they appear on the hardware.
 - `clear_all_button_images()` uses the `0xff` clear-all sentinel; `opendeck_to_device_key()` must continue accepting this sentinel.
 
@@ -89,7 +89,7 @@ Primary protocol reference:
 
 ## UI invariants
 
-- Dark desktop workspace: toolbar on top, centred device canvas, action library sidebar on the right with device/profile selectors at its top.
+- Dark desktop workspace: toolbar on top, centred device preview with the selected action settings below it, and an always-visible action library on the right with device/profile selectors at its top. Action settings precede collapsible title/image controls.
 - Preserve the real AKP05E_552A geometry; the five-key row and four-zone strip stay aligned.
 - Device images (keys and touch zones) use the bundled Pixeloid Sans through `builtin::pixel`. Text at size 8 or smaller cannot be read on the real hardware, so anything the user must read uses size 9 or larger; drop the detail rather than shrinking it.
 - Minimum window width: `max(columns, encoders) * 132 + 392`.
